@@ -186,49 +186,131 @@ def _fetch_sec_fundamentals(ticker: str) -> Tuple[Optional[bool], Optional[float
     return is_prof, eps_yoy, rev_yoy, (eps_accel or rev_accel)
 
 
-def _fetch_ticker_meta_and_consensus(ticker: str) -> Tuple[str, Optional[int], bool, bool]:
-    """섹터, 어닝 발표 잔여일, 30일 EPS 컨센서스 상향, 향후 2분기 가속 조회"""
+def _fetch_ticker_meta_and_consensus(ticker: str) -> tuple[str, Optional[int], bool, bool]:
+    """섹터, 어닝 발표 잔여일(캐시+get_earnings_dates 백업 포함), 30일 EPS 컨센서스 상향, 향후 2분기 가속 조회"""
+    import json as _json
+    import os as _os
+    from datetime import date as _date, datetime as _dt, timezone as _tz
+    try:
+        from zoneinfo import ZoneInfo as _ZoneInfo
+        today_d = _dt.now(_ZoneInfo("America/New_York")).date()
+    except Exception:
+        today_d = _dt.now(_tz.utc).date()
+
+    cache_path = _os.path.join("paper_logs", "earnings_dates_cache.json")
+    cache_data: dict[str, list[str]] = {}
+    if _os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8-sig") as cf:
+                raw_c = _json.load(cf)
+            if isinstance(raw_c, dict):
+                cache_data = {str(k).upper(): list(v) for k, v in raw_c.items() if isinstance(v, list)}
+        except Exception:
+            cache_data = {}
+
+    tkr_u = str(ticker).strip().upper()
+    cached_set = set(cache_data.get(tkr_u, []))
+    cache_dirty = False
+
+    def _record_date(d_obj) -> None:
+        nonlocal cache_dirty
+        if hasattr(d_obj, "date"):
+            d_obj = d_obj.date()
+        if isinstance(d_obj, _date):
+            ds = d_obj.strftime("%Y-%m-%d")
+            if ds not in cached_set:
+                cached_set.add(ds)
+                cache_dirty = True
+
+    def _nearest_future_days() -> Optional[int]:
+        upcoming = []
+        for ds in cached_set:
+            try:
+                d_val = _dt.strptime(ds[:10], "%Y-%m-%d").date()
+                diff = (d_val - today_d).days
+                if diff >= 0:
+                    upcoming.append(diff)
+            except Exception:
+                continue
+        return min(upcoming) if upcoming else None
+
     sector = "Unknown"
-    days_to_earnings = None
+    days_to_earnings: Optional[int] = None
     consensus_up = False
     forward_accel = False
-    today_d = datetime.now(timezone.utc).date()
 
+    tk = None
     try:
-        tk = yf.Ticker(ticker)
-        info = tk.info or {}
-        sector = str(info.get("sector") or "Unknown")
-
-        # 어닝 발표 예정일 확인 (yfinance calendar 또는 earningsTimestampStart)
-        cal = getattr(tk, "calendar", None)
-        if isinstance(cal, dict) and cal.get("Earnings Date"):
-            ed_list = cal["Earnings Date"]
-            if isinstance(ed_list, list) and ed_list:
-                ed = ed_list[0]
-                if hasattr(ed, "date"):
-                    ed = ed.date()
-                if isinstance(ed, date):
-                    days_to_earnings = (ed - today_d).days
-        elif info.get("earningsTimestampStart"):
-            ts = int(info["earningsTimestampStart"])
-            ed = datetime.fromtimestamp(ts, tz=timezone.utc).date()
-            days_to_earnings = (ed - today_d).days
-
-        rev_df = getattr(tk, "eps_revisions", None)
-        if rev_df is not None and not rev_df.empty and "0q" in rev_df.index:
-            up30 = float(rev_df.loc["0q"].get("upLast30days", 0) or 0)
-            dn30 = float(rev_df.loc["0q"].get("downLast30days", 0) or 0)
-            if up30 > 0 and up30 >= dn30:
-                consensus_up = True
-
-        est_df = getattr(tk, "earnings_estimate", None)
-        if est_df is not None and not est_df.empty and "0q" in est_df.index and "+1q" in est_df.index:
-            g0 = est_df.loc["0q"].get("growth")
-            g1 = est_df.loc["+1q"].get("growth")
-            if pd.notna(g0) and pd.notna(g1) and float(g1) > float(g0) and float(g1) > 0:
-                forward_accel = True
+        tk = yf.Ticker(tkr_u)
     except Exception:
-        pass
+        tk = None
+
+    info: dict = {}
+    if tk is not None:
+        try:
+            raw_info = getattr(tk, "info", None)
+            if isinstance(raw_info, dict):
+                info = raw_info
+                sector = str(info.get("sector") or "Unknown")
+        except Exception:
+            info = {}
+
+        # 1차: yfinance calendar 또는 earningsTimestampStart
+        try:
+            cal = getattr(tk, "calendar", None)
+            if isinstance(cal, dict) and cal.get("Earnings Date"):
+                ed_list = cal["Earnings Date"]
+                if isinstance(ed_list, list) and ed_list:
+                    _record_date(ed_list[0])
+            elif info.get("earningsTimestampStart"):
+                ts = int(info["earningsTimestampStart"])
+                _record_date(_dt.fromtimestamp(ts, tz=_tz.utc).date())
+        except Exception:
+            pass
+
+    # 2차: 로컬 earnings_dates_cache.json 조회
+    days_to_earnings = _nearest_future_days()
+
+    # 3차: 캐시에 예정일이 없으면 get_earnings_dates() 백업 조회 (401 Crumb 우회)
+    if days_to_earnings is None and tk is not None:
+        try:
+            ed_df = tk.get_earnings_dates(limit=12)
+            if ed_df is not None and not ed_df.empty:
+                for idx_dt in ed_df.index:
+                    _record_date(idx_dt)
+                days_to_earnings = _nearest_future_days()
+        except Exception:
+            pass
+
+    if cache_dirty:
+        try:
+            _os.makedirs("paper_logs", exist_ok=True)
+            cache_data[tkr_u] = sorted(cached_set)
+            with open(cache_path, "w", encoding="utf-8") as cf:
+                _json.dump(cache_data, cf, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    if tk is not None:
+        try:
+            rev_df = getattr(tk, "eps_revisions", None)
+            if rev_df is not None and not rev_df.empty and "0q" in rev_df.index:
+                up7 = rev_df.loc["0q"].get("upLast7days")
+                up30 = rev_df.loc["0q"].get("upLast30days")
+                if (up7 is not None and float(up7) > 0) or (up30 is not None and float(up30) > 0):
+                    consensus_up = True
+        except Exception:
+            pass
+
+        try:
+            est_df = getattr(tk, "earnings_estimate", None)
+            if est_df is not None and not est_df.empty and "0q" in est_df.index and "+1q" in est_df.index:
+                g0 = est_df.loc["0q"].get("growth")
+                g1 = est_df.loc["+1q"].get("growth")
+                if g0 is not None and g1 is not None and float(g1) > float(g0):
+                    forward_accel = True
+        except Exception:
+            pass
 
     return sector, days_to_earnings, consensus_up, forward_accel
 

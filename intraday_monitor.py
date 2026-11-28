@@ -126,8 +126,16 @@ def _build_wl_lookup(watchlist) -> dict[str, dict]:
     return {}
 
 
+_EARNINGS_CACHE_MEM: dict[str, list[str]] = {}
+_EARNINGS_CACHE_MTIME: float = -1.0
+_EARNINGS_REMOTE_CHECKED: set[str] = set()
+
+
 def _get_days_to_earnings(meta: dict) -> int | None:
+    """메타데이터 -> 요약문 태그 -> earnings_dates_cache.json -> get_earnings_dates() 순으로 어닝 잔여일 조회"""
+    global _EARNINGS_CACHE_MEM, _EARNINGS_CACHE_MTIME
     import re as _re
+    from datetime import date as _date, datetime as _dt, timezone as _tz
 
     val = meta.get("days_to_earnings")
     if val is not None and str(val).strip() != "":
@@ -135,11 +143,80 @@ def _get_days_to_earnings(meta: dict) -> int | None:
             return int(float(val))
         except (ValueError, TypeError):
             pass
+
     for key in ("fund_summary", "summary", "llm_note", "note"):
         txt = str(meta.get(key) or "")
         m = _re.search(r"어닝\s*D-(\d+)", txt)
         if m:
-            return int(m.group(1))
+            d_parsed = int(m.group(1))
+            meta["days_to_earnings"] = d_parsed
+            return d_parsed
+
+    tkr = str(meta.get("ticker") or "").strip().upper()
+    if not tkr:
+        return None
+
+    try:
+        from zoneinfo import ZoneInfo as _ZoneInfo
+        today_d = _dt.now(_ZoneInfo("America/New_York")).date()
+    except Exception:
+        today_d = _dt.now(_tz.utc).date()
+
+    cache_path = os.path.join("paper_logs", "earnings_dates_cache.json")
+    if os.path.exists(cache_path):
+        try:
+            mt = os.path.getmtime(cache_path)
+            if mt != _EARNINGS_CACHE_MTIME:
+                with open(cache_path, "r", encoding="utf-8-sig") as cf:
+                    raw_c = json.load(cf)
+                if isinstance(raw_c, dict):
+                    _EARNINGS_CACHE_MEM = {
+                        str(k).upper(): list(v) for k, v in raw_c.items() if isinstance(v, list)
+                    }
+                _EARNINGS_CACHE_MTIME = mt
+        except Exception:
+            pass
+
+    def _pick_nearest(date_strs: list[str]) -> int | None:
+        diffs = []
+        for ds in date_strs:
+            try:
+                d_val = _dt.strptime(ds[:10], "%Y-%m-%d").date()
+                diff = (d_val - today_d).days
+                if diff >= 0:
+                    diffs.append(diff)
+            except Exception:
+                continue
+        return min(diffs) if diffs else None
+
+    d_cached = _pick_nearest(_EARNINGS_CACHE_MEM.get(tkr, []))
+    if d_cached is not None:
+        meta["days_to_earnings"] = d_cached
+        return d_cached
+
+    if tkr not in _EARNINGS_REMOTE_CHECKED:
+        _EARNINGS_REMOTE_CHECKED.add(tkr)
+        try:
+            ed_df = yf.Ticker(tkr).get_earnings_dates(limit=12)
+            if ed_df is not None and not ed_df.empty:
+                merged = set(_EARNINGS_CACHE_MEM.get(tkr, []))
+                for idx_dt in ed_df.index:
+                    d_obj = idx_dt.date() if hasattr(idx_dt, "date") else idx_dt
+                    if isinstance(d_obj, _date):
+                        merged.add(d_obj.strftime("%Y-%m-%d"))
+                sorted_dates = sorted(merged)
+                _EARNINGS_CACHE_MEM[tkr] = sorted_dates
+                os.makedirs("paper_logs", exist_ok=True)
+                with open(cache_path, "w", encoding="utf-8") as cf:
+                    json.dump(_EARNINGS_CACHE_MEM, cf, ensure_ascii=False, indent=2)
+                _EARNINGS_CACHE_MTIME = os.path.getmtime(cache_path)
+                d_remote = _pick_nearest(sorted_dates)
+                if d_remote is not None:
+                    meta["days_to_earnings"] = d_remote
+                    return d_remote
+        except Exception:
+            pass
+
     return None
 
 
