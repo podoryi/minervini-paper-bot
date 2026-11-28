@@ -458,7 +458,11 @@ def _fetch_rss_news(ticker: str) -> List[str]:
     return titles
 
 
+_CACHED_GEMINI_MODEL: Optional[str] = None
+
+
 def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
+    global _CACHED_GEMINI_MODEL
     if not headlines:
         return "최근 30일 주요 뉴스 없음"
     api_key = _resolve_gemini_api_key().strip()
@@ -467,14 +471,59 @@ def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
     try:
         from google import genai
         client = genai.Client(api_key=api_key)
+
+        candidates: List[str] = []
+        if _CACHED_GEMINI_MODEL:
+            candidates.append(_CACHED_GEMINI_MODEL)
+
+        try:
+            listed_flash: List[str] = []
+            listed_other: List[str] = []
+            for m in client.models.list():
+                raw_name = getattr(m, "name", "") or ""
+                model_id = raw_name.replace("models/", "").strip()
+                low = model_id.lower()
+                if "gemini" not in low:
+                    continue
+                if any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "live", "aqa", "robotics")):
+                    continue
+                if "flash" in low:
+                    listed_flash.append(model_id)
+                else:
+                    listed_other.append(model_id)
+            listed_flash.sort(reverse=True)
+            for mid in listed_flash + listed_other:
+                if mid not in candidates:
+                    candidates.append(mid)
+        except Exception:
+            pass
+
+        for fallback_mid in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
+            if fallback_mid not in candidates:
+                candidates.append(fallback_mid)
+
         prompt = (
             f"종목 {ticker}의 최근 뉴스 헤드라인입니다:\n"
             + "\n".join(f"- {h}" for h in headlines[:6])
             + "\n\n마크 미너비니 관점에서 다음 한 줄 형식으로만 답하세요(다른 설명 금지):\n"
             "[유형: 반복업사이클/실적서프라이즈/인허가수주/일회성 | 가이던스: 상향/유지/하향/언급없음] 핵심근거 25자 이내"
         )
-        resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        return (resp.text or "").strip().replace("\n", " ")[:110]
+
+        last_err = ""
+        for model_id in candidates[:6]:
+            try:
+                resp = client.models.generate_content(model=model_id, contents=prompt)
+                text = (resp.text or "").strip().replace("\n", " ")
+                if text:
+                    _CACHED_GEMINI_MODEL = model_id
+                    return text[:110]
+            except Exception as model_err:
+                last_err = str(model_err).splitlines()[0][:70]
+                if "404" in last_err or "NOT_FOUND" in last_err:
+                    continue
+                break
+
+        return f"LLM 판정 생략({last_err or '응답없음'})"
     except Exception as e:
         err = str(e).splitlines()[0][:70]
         return f"LLM 판정 생략({err})"
