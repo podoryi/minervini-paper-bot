@@ -453,35 +453,25 @@ def _fetch_rss_news(ticker: str) -> List[str]:
 
 
 def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
-    """최근 뉴스 헤드라인을 Gemini 2.5 Flash로 요약·촉매 판정 (.env 자동 로드 지원)"""
     if not headlines:
         return "최근 30일 주요 뉴스 없음"
-
-    api_key = _resolve_gemini_api_key()
+    api_key = _resolve_gemini_api_key().strip()
     if not api_key:
         return "API키 미설정(정량지표 우선)"
-
     try:
         from google import genai
-    except Exception as imp_err:
-        return f"google-genai 미설치({imp_err})"
-
-    joined = "\n".join(f"- {h}" for h in headlines[:8])
-    prompt = (
-        f"미국 주식 {ticker}의 최근 30일 뉴스 헤드라인입니다.\n"
-        f"{joined}\n\n"
-        "마크 미너비니 모멘텀 돌파 매매 관점에서 핵심 촉매(실적 서프라이즈, 가이던스 상향, "
-        "신제품/승인, 수주 등)와 치명적 악재/인수합병(M&A 상방 제한) 여부를 "
-        "한국어 한 줄(60자 이내)로 핵심만 요약하세요."
-    )
-    try:
         client = genai.Client(api_key=api_key)
+        prompt = (
+            f"종목 {ticker}의 최근 뉴스 헤드라인입니다:\n"
+            + "\n".join(f"- {h}" for h in headlines[:6])
+            + "\n\n마크 미너비니 관점에서 다음 한 줄 형식으로만 답하세요(다른 설명 금지):\n"
+            "[유형: 반복업사이클/실적서프라이즈/인허가수주/일회성 | 가이던스: 상향/유지/하향/언급없음] 핵심근거 25자 이내"
+        )
         resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        text = (getattr(resp, "text", None) or "").strip().replace("\n", " ")
-        return text[:120] if text else "촉매 요약 응답 비어있음"
-    except Exception as api_err:
-        err_msg = str(api_err).splitlines()[0][:80]
-        return f"LLM 호출 오류({err_msg})"
+        return (resp.text or "").strip().replace("\n", " ")[:110]
+    except Exception as e:
+        err = str(e).splitlines()[0][:70]
+        return f"LLM 판정 생략({err})"
 
 
 def check_pead_gap_event(daily_df: Optional[pd.DataFrame]) -> bool:
