@@ -1,4 +1,29 @@
 
+def _load_local_dotenv() -> None:
+    import os as _os
+    _env_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".env")
+    if not _os.path.exists(_env_path):
+        return
+    try:
+        with open(_env_path, "r", encoding="utf-8-sig") as _ef:
+            for _raw in _ef:
+                _line = _raw.strip()
+                if not _line or _line.startswith("#") or "=" not in _line:
+                    continue
+                _k, _v = _line.split("=", 1)
+                _k = _k.strip()
+                _v = _v.strip().strip('"').strip("'")
+                if _k and _k not in _os.environ:
+                    _os.environ[_k] = _v
+        if not _os.environ.get("GEMINI_API_KEY") and _os.environ.get("GOOGLE_API_KEY"):
+            _os.environ["GEMINI_API_KEY"] = _os.environ["GOOGLE_API_KEY"]
+    except Exception:
+        pass
+
+
+_load_local_dotenv()
+
+
 def _get_position_ohlcv_kiwoom_first(ticker: str, count: int = 60):
     """?? ??? ????? ???: ?? REST API ?? ?? ? ?? ? yfinance ??"""
     try:
