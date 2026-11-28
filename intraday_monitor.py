@@ -45,11 +45,66 @@ def load_account_equity(default_equity: float = 1350.0) -> float:
     return equity
 
 
+def sync_regime_alloc_pct() -> tuple[str, float]:
+    """paper_logs 최신 기록에서 시장 레짐(BEAR/CAUTION/BULL)을 읽어 config.py 비중과 동기화"""
+    import csv as _csv
+
+    regime = ""
+    for csv_name in ("watchlist_history.csv", "equity_history.csv"):
+        csv_path = os.path.join("paper_logs", csv_name)
+        if os.path.exists(csv_path):
+            try:
+                with open(csv_path, "r", encoding="utf-8-sig") as f:
+                    rows = list(_csv.DictReader(f))
+                for row in reversed(rows):
+                    val = str(row.get("regime") or "").strip().upper()
+                    if val in ("BULL", "CAUTION", "BEAR"):
+                        regime = val
+                        break
+            except Exception:
+                pass
+        if regime:
+            break
+
+    if not regime:
+        for wl_path in ("active_watchlist.json", os.path.join("paper_logs", "active_watchlist.json")):
+            if os.path.exists(wl_path):
+                try:
+                    with open(wl_path, "r", encoding="utf-8-sig") as f:
+                        raw = json.load(f)
+                    if isinstance(raw, dict):
+                        val = str(raw.get("regime") or raw.get("market_regime") or "").strip().upper()
+                        if val in ("BULL", "CAUTION", "BEAR"):
+                            regime = val
+                            break
+                except Exception:
+                    pass
+
+    try:
+        from config import TradingConfig
+        cfg = TradingConfig()
+        if regime:
+            cfg.market_regime = regime
+        else:
+            regime = cfg.market_regime
+        pct = float(cfg.initial_position_pct)
+    except Exception:
+        regime = regime or "BEAR"
+        pct = {"BULL": 0.16, "CAUTION": 0.11, "BEAR": 0.08}.get(regime, 0.08)
+
+    globals()["ALLOC_PCT"] = pct
+    return regime, pct
+
+
 def calc_position_sizing(
-    price: float, equity: float, suggested_stop: float | None = None
+    price: float,
+    equity: float,
+    suggested_stop: float | None = None,
+    alloc_pct: float | None = None,
 ) -> tuple[float, float, float]:
-    """계좌 10% 기준 (소수점 4자리 매수주수, 실투자금, VCP suggested_stop 또는 -7% 손절가) 반환"""
-    alloc = equity * ALLOC_PCT
+    """레짐 연동 비중 기준 (소수점 4자리 매수주수, 실투자금, VCP suggested_stop 또는 -7% 손절가) 반환"""
+    use_pct = float(alloc_pct) if alloc_pct is not None else float(ALLOC_PCT)
+    alloc = equity * use_pct
     shares = math.floor((alloc / price) * 10000) / 10000.0 if price > 0 else 0.0
     invested = round(shares * price, 2)
     if suggested_stop is not None and 0 < float(suggested_stop) < price:
@@ -71,11 +126,34 @@ def _build_wl_lookup(watchlist) -> dict[str, dict]:
     return {}
 
 
+def _get_days_to_earnings(meta: dict) -> int | None:
+    import re as _re
+
+    val = meta.get("days_to_earnings")
+    if val is not None and str(val).strip() != "":
+        try:
+            return int(float(val))
+        except (ValueError, TypeError):
+            pass
+    for key in ("fund_summary", "summary", "llm_note", "note"):
+        txt = str(meta.get(key) or "")
+        m = _re.search(r"어닝\s*D-(\d+)", txt)
+        if m:
+            return int(m.group(1))
+    return None
+
+
 def _get_meta_fields(meta: dict) -> tuple[str, str, str]:
     rs = meta.get("rs_rating") or meta.get("rs") or "-"
     grade = meta.get("fund_grade") or meta.get("grade") or "-"
     score = meta.get("priority_score") or meta.get("score") or "-"
-    badge = f"RS {rs} | {grade} ({score}점)"
+    d_earn = _get_days_to_earnings(meta)
+    earn_tag = ""
+    if d_earn is not None and 0 <= d_earn <= 3:
+        earn_tag = f" | [어닝D-{d_earn} 진입제외]"
+    elif d_earn is not None and 4 <= d_earn <= 7:
+        earn_tag = f" | [어닝D-{d_earn} 주의]"
+    badge = f"RS {rs} | {grade} ({score}점){earn_tag}"
     summary = (
         meta.get("fund_summary")
         or meta.get("summary")
@@ -91,20 +169,29 @@ def _get_meta_fields(meta: dict) -> tuple[str, str, str]:
     return badge, str(summary), str(headline)
 
 
-def _print_watchlist_cards(watchlist, equity: float) -> None:
+def _print_watchlist_cards(
+    watchlist,
+    equity: float,
+    regime: str = "BEAR",
+    alloc_pct: float | None = None,
+) -> None:
+    use_pct = float(alloc_pct) if alloc_pct is not None else float(ALLOC_PCT)
     items = (
         list(watchlist.values())
         if isinstance(watchlist, dict)
         else (watchlist if isinstance(watchlist, list) else [])
     )
-    print(f"\n=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 (계좌 ${equity:,.2f} / 종목당 10% 소수점 4자리) ===\n")
+    print(
+        f"\n=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 "
+        f"(계좌 ${equity:,.2f} | 레짐 {regime} {use_pct*100:.0f}% [${equity*use_pct:,.2f}] | 소수점 4자리) ===\n"
+    )
     for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):
             continue
         ticker = item.get("ticker", "-")
         pivot = float(item.get("pivot_price") or 0.0)
         raw_stop = item.get("suggested_stop") or item.get("stop_price")
-        shares, invested, stop_px = calc_position_sizing(pivot, equity, raw_stop)
+        shares, invested, stop_px = calc_position_sizing(pivot, equity, raw_stop, use_pct)
         stop_pct = ((stop_px - pivot) / pivot * 100.0) if pivot > 0 else -STOP_LOSS_PCT * 100.0
         badge, summary, headline = _get_meta_fields(item)
         print(
@@ -112,8 +199,7 @@ def _print_watchlist_cards(watchlist, equity: float) -> None:
             f"| {badge} | 매수 {shares:.4f}주(${invested:.2f})"
         )
         print(f"     요약: {summary}")
-        print(f"     촉매: {headline}
-")
+        print(f"     촉매: {headline}\n")
 
 
 def show_silent_toast(title: str, message: str) -> None:
@@ -174,7 +260,8 @@ def run_monitor(interval_sec: int = 60) -> None:
     price_alerted: set[str] = set()
     equity = load_account_equity()
     print(f"[INIT] 감시 {len(watchlist)}종목 | 계좌자산: ${equity:,.2f} (10%: ${equity*ALLOC_PCT:,.2f}) | 거래량기준: {int(VOL_MULTIPLIER_REQ*100)}%")
-    _print_watchlist_cards(watchlist, equity)
+    regime, alloc_pct = sync_regime_alloc_pct()
+    _print_watchlist_cards(watchlist, equity, regime, alloc_pct)
     wl_lookup = _build_wl_lookup(watchlist)
 
     while True:
@@ -215,7 +302,13 @@ def run_monitor(interval_sec: int = 60) -> None:
                     if est_vol_pct >= VOL_MULTIPLIER_REQ * 100.0:
                         meta = wl_lookup.get(ticker, {})
                         raw_stop = meta.get("suggested_stop") or meta.get("stop_price")
-                        shares, invested, stop_px = calc_position_sizing(price, equity, raw_stop)
+                        d_earn = _get_days_to_earnings(meta)
+                        if d_earn is not None and 0 <= d_earn <= 3:
+                            if ticker not in entry_alerted:
+                                entry_alerted.add(ticker)
+                                print(f"[{now_kst} KST] [어닝제외] {ticker} 피벗 돌파했으나 어닝 D-{d_earn} 임박으로 진입 보류")
+                            continue
+                        shares, invested, stop_px = calc_position_sizing(price, equity, raw_stop, alloc_pct)
                         ready_entries.append((ticker, price, pivot, diff_pct, vol, raw_vol_pct, est_vol_pct, shares, invested, stop_px))
                         if ticker not in entry_alerted:
                             entry_alerted.add(ticker)
