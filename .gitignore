@@ -4,3 +4,6 @@ __pycache__/
 bot_deploy.zip
 
 .env
+
+paper_logs/intraday_breakouts.txt
+paper_logs/earnings_dates_cache.json
