@@ -13,6 +13,30 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 
+def _resolve_gemini_api_key() -> str:
+    """호출 시점에 환경변수 및 로컬 .env에서 GEMINI_API_KEY(AQ. / AIza 모두 허용)를 동적 조회"""
+    import os as _os
+    key = (__resolve_gemini_api_key() or _os.environ.get("GOOGLE_API_KEY") or "").strip()
+    if not key:
+        env_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".env")
+        if _os.path.exists(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8-sig") as ef:
+                    for raw in ef:
+                        line = raw.strip()
+                        if not line or line.startswith("#") or "=" not in line:
+                            continue
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip('"').strip("'")
+                        if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v:
+                            _os.environ[k] = v
+                            key = v
+                            break
+            except Exception:
+                pass
+    return key
+
 CACHE_DIR = "data_cache"
 SEC_HEADERS = {"User-Agent": "MinerviniQuantResearch/1.0 (research@quantlocal.org)"}
 RSS_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -429,7 +453,7 @@ def _fetch_rss_news(ticker: str) -> List[str]:
 
 
 def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = _resolve_gemini_api_key().strip()
     if not api_key or not headlines:
         return "API키 미설정(정량지표 우선)"
     try:
