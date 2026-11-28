@@ -427,8 +427,9 @@ def run_monitor(interval_sec: int = 60) -> None:
                             print(f"   펀더멘털   : {badge} | {summary}")
                             print(f"   촉매헤드라인: {headline}")
                             print("=" * 76)
-                            show_silent_toast("★ [진입 신호] 피벗+거래량 충족", f"{msg} | {headline[:55]}")
-                            append_breakout_log(f"[{now_kst} KST] ★ [진입가능] {msg} | 촉매: {headline}")
+                            show_silent_toast("★ [진입 신호] 피벗+거래량 충족{chase_tag}", f"{msg} | {headline[:55]}")
+                            chase_tag = " [추격금지:+5%초과]" if diff_pct > 5.0 else (" [추격주의:+3~5%]" if diff_pct > 3.0 else "")
+                            append_breakout_log(f"[{now_kst} KST] ★ [진입가능]{chase_tag} {msg} | 촉매: {headline}")
                     else:
                         price_only.append((ticker, price, pivot, diff_pct, vol, raw_vol_pct, est_vol_pct))
                         if ticker not in price_alerted and ticker not in entry_alerted:
