@@ -97,9 +97,7 @@ def _print_watchlist_cards(watchlist, equity: float) -> None:
         if isinstance(watchlist, dict)
         else (watchlist if isinstance(watchlist, list) else [])
     )
-    print(f"
-=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 (계좌 ${equity:,.2f} / 종목당 10% 소수점 4자리) ===
-")
+    print(f"\n=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 (계좌 ${equity:,.2f} / 종목당 10% 소수점 4자리) ===\n")
     for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):
             continue
