@@ -144,7 +144,17 @@ def _get_days_to_earnings(meta: dict) -> int | None:
 
 
 def _get_meta_fields(meta: dict) -> tuple[str, str, str]:
-    rs = meta.get("rs_rating") or meta.get("rs") or "-"
+    rs_raw = meta.get("rs_score")
+    if rs_raw is None or str(rs_raw).strip() == "":
+        rs_raw = meta.get("rs_rating") or meta.get("rs")
+    if rs_raw is not None and str(rs_raw).strip() != "":
+        try:
+            rs_f = float(rs_raw)
+            rs = str(int(rs_f)) if rs_f.is_integer() else f"{rs_f:.1f}"
+        except (ValueError, TypeError):
+            rs = str(rs_raw)
+    else:
+        rs = "-"
     grade = meta.get("fund_grade") or meta.get("grade") or "-"
     score = meta.get("priority_score") or meta.get("score") or "-"
     d_earn = _get_days_to_earnings(meta)
