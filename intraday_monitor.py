@@ -46,39 +46,41 @@ def load_account_equity(default_equity: float = 1350.0) -> float:
 
 
 def sync_regime_alloc_pct() -> tuple[str, float]:
-    """paper_logs 최신 기록에서 시장 레짐(BEAR/CAUTION/BULL)을 읽어 config.py 비중과 동기화"""
+    """최신 active_watchlist.json 및 paper_logs 기록에서 시장 레짐(BEAR/CAUTION/BULL)을 읽어 config.py 비중과 동기화"""
     import csv as _csv
 
     regime = ""
-    for csv_name in ("watchlist_history.csv", "equity_history.csv"):
-        csv_path = os.path.join("paper_logs", csv_name)
-        if os.path.exists(csv_path):
+    # 1순위: 가장 최근 스크리닝 결과인 active_watchlist.json
+    for wl_path in ("active_watchlist.json", os.path.join("paper_logs", "active_watchlist.json")):
+        if os.path.exists(wl_path):
             try:
-                with open(csv_path, "r", encoding="utf-8-sig") as f:
-                    rows = list(_csv.DictReader(f))
-                for row in reversed(rows):
-                    val = str(row.get("regime") or "").strip().upper()
+                with open(wl_path, "r", encoding="utf-8-sig") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    val = str(raw.get("regime") or raw.get("market_regime") or "").strip().upper()
                     if val in ("BULL", "CAUTION", "BEAR"):
                         regime = val
                         break
             except Exception:
                 pass
-        if regime:
-            break
 
+    # 2순위: paper_logs 내 CSV 히스토리 최신 행
     if not regime:
-        for wl_path in ("active_watchlist.json", os.path.join("paper_logs", "active_watchlist.json")):
-            if os.path.exists(wl_path):
+        for csv_name in ("watchlist_history.csv", "equity_history.csv"):
+            csv_path = os.path.join("paper_logs", csv_name)
+            if os.path.exists(csv_path):
                 try:
-                    with open(wl_path, "r", encoding="utf-8-sig") as f:
-                        raw = json.load(f)
-                    if isinstance(raw, dict):
-                        val = str(raw.get("regime") or raw.get("market_regime") or "").strip().upper()
+                    with open(csv_path, "r", encoding="utf-8-sig") as f:
+                        rows = list(_csv.DictReader(f))
+                    for row in reversed(rows):
+                        val = str(row.get("regime") or "").strip().upper()
                         if val in ("BULL", "CAUTION", "BEAR"):
                             regime = val
                             break
                 except Exception:
                     pass
+            if regime:
+                break
 
     try:
         from config import TradingConfig
