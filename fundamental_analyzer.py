@@ -472,35 +472,36 @@ def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
         from google import genai
         client = genai.Client(api_key=api_key)
 
+        preferred = [
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "gemini-flash-latest",
+        ]
         candidates: List[str] = []
         if _CACHED_GEMINI_MODEL:
             candidates.append(_CACHED_GEMINI_MODEL)
+        for m in preferred:
+            if m not in candidates:
+                candidates.append(m)
 
         try:
-            listed_flash: List[str] = []
-            listed_other: List[str] = []
+            extra_flash: List[str] = []
             for m in client.models.list():
                 raw_name = getattr(m, "name", "") or ""
                 model_id = raw_name.replace("models/", "").strip()
                 low = model_id.lower()
-                if "gemini" not in low:
+                if "gemini" not in low or "flash" not in low:
                     continue
                 if any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "live", "aqa", "robotics")):
                     continue
-                if "flash" in low:
-                    listed_flash.append(model_id)
-                else:
-                    listed_other.append(model_id)
-            listed_flash.sort(reverse=True)
-            for mid in listed_flash + listed_other:
-                if mid not in candidates:
-                    candidates.append(mid)
+                if model_id not in candidates:
+                    extra_flash.append(model_id)
+            extra_flash.sort(key=lambda x: ("preview" in x or "exp" in x, x))
+            candidates.extend(extra_flash)
         except Exception:
             pass
-
-        for fallback_mid in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
-            if fallback_mid not in candidates:
-                candidates.append(fallback_mid)
 
         prompt = (
             f"종목 {ticker}의 최근 뉴스 헤드라인입니다:\n"
@@ -510,7 +511,7 @@ def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
         )
 
         last_err = ""
-        for model_id in candidates[:6]:
+        for model_id in candidates[:8]:
             try:
                 resp = client.models.generate_content(model=model_id, contents=prompt)
                 text = (resp.text or "").strip().replace("\n", " ")
@@ -519,7 +520,7 @@ def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
                     return text[:110]
             except Exception as model_err:
                 last_err = str(model_err).splitlines()[0][:70]
-                if "404" in last_err or "NOT_FOUND" in last_err:
+                if any(code in last_err for code in ("404", "NOT_FOUND", "429", "RESOURCE_EXHAUSTED")):
                     continue
                 break
 
