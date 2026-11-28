@@ -305,6 +305,7 @@ def _print_watchlist_cards(
         print(f"     촉매: {headline}\n")
 
 
+chase_tag = " [추격금지:+5%초과]" if diff_pct > 5.0 else (" [추격주의:+3~5%]" if diff_pct > 3.0 else "")
 def show_silent_toast(title: str, message: str) -> None:
     """소리 없이 Windows 우측 하단 배너 알림 표시"""
     ps_script = f"""
@@ -428,7 +429,6 @@ def run_monitor(interval_sec: int = 60) -> None:
                             print(f"   촉매헤드라인: {headline}")
                             print("=" * 76)
                             show_silent_toast("★ [진입 신호] 피벗+거래량 충족{chase_tag}", f"{msg} | {headline[:55]}")
-                            chase_tag = " [추격금지:+5%초과]" if diff_pct > 5.0 else (" [추격주의:+3~5%]" if diff_pct > 3.0 else "")
                             append_breakout_log(f"[{now_kst} KST] ★ [진입가능]{chase_tag} {msg} | 촉매: {headline}")
                     else:
                         price_only.append((ticker, price, pivot, diff_pct, vol, raw_vol_pct, est_vol_pct))
