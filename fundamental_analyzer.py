@@ -13,29 +13,35 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 
+
 def _resolve_gemini_api_key() -> str:
-    """호출 시점에 환경변수 및 로컬 .env에서 GEMINI_API_KEY(AQ. / AIza 모두 허용)를 동적 조회"""
-    import os as _os
-    key = (__resolve_gemini_api_key() or _os.environ.get("GOOGLE_API_KEY") or "").strip()
-    if not key:
-        env_path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".env")
-        if _os.path.exists(env_path):
-            try:
-                with open(env_path, "r", encoding="utf-8-sig") as ef:
-                    for raw in ef:
-                        line = raw.strip()
-                        if not line or line.startswith("#") or "=" not in line:
-                            continue
-                        k, v = line.split("=", 1)
-                        k = k.strip()
-                        v = v.strip().strip('"').strip("'")
-                        if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v:
-                            _os.environ[k] = v
-                            key = v
-                            break
-            except Exception:
-                pass
-    return key
+    """실행 경로 및 모듈 경로의 .env와 환경변수에서 GEMINI_API_KEY를 동적으로 조회"""
+    key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    if key:
+        return key
+    candidates = [
+        os.path.join(os.getcwd(), ".env"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
+    ]
+    for env_path in candidates:
+        if not os.path.exists(env_path):
+            continue
+        try:
+            with open(env_path, "r", encoding="utf-8-sig") as ef:
+                for raw in ef:
+                    line = raw.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k in ("GEMINI_API_KEY", "GOOGLE_API_KEY") and v:
+                        os.environ[k] = v
+                        return v
+        except Exception:
+            pass
+    return ""
+
 
 CACHE_DIR = "data_cache"
 SEC_HEADERS = {"User-Agent": "MinerviniQuantResearch/1.0 (research@quantlocal.org)"}
