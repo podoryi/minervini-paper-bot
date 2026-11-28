@@ -179,6 +179,17 @@ def run_daily_screening(
     signals = screener.scan_universe(universe_data, index_df, meta_map)
     engine.load_watchlist(signals)
     broker.log_watchlist_snapshot(signals, screener.cfg.market_regime)
+    try:
+        from dataclasses import asdict as _asdict
+        from datetime import datetime as _dt
+        import json as _json, os as _os
+        _os.makedirs("paper_logs", exist_ok=True)
+        with open(_os.path.join("paper_logs", "active_watchlist.json"), "w", encoding="utf-8") as _wf:
+            _json.dump([_asdict(s) for s in signals], _wf, ensure_ascii=False, indent=2)
+        with open(_os.path.join("paper_logs", "market_regime.json"), "w", encoding="utf-8") as _rf:
+            _json.dump({"regime": screener.cfg.market_regime, "updated_at": _dt.now().isoformat()}, _rf, ensure_ascii=False, indent=2)
+    except Exception as _e:
+        print(f"[WARN] active_watchlist / market_regime 저장 실패: {_e}")
 
     print(f"\n스크리닝 완료 ({time.time() - t0:.1f}초 소요) | 최종 주도주 돌파 감시 목록: {len(signals)}개")
     print("=" * 78)

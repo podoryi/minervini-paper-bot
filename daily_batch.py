@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 from dataclasses import asdict
 from datetime import datetime
@@ -171,6 +171,13 @@ def run_daily_batch() -> None:
     new_signals = screener.scan_universe(universe_data, index_df, meta_map)
     save_watchlist(new_signals)
     broker.log_watchlist_snapshot(new_signals, cfg.market_regime)
+    try:
+        from datetime import datetime as _dt
+        import json as _json
+        with open(os.path.join(LOG_DIR, "market_regime.json"), "w", encoding="utf-8") as _rf:
+            _json.dump({"regime": cfg.market_regime, "updated_at": _dt.now().isoformat()}, _rf, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
     broker.save_engine_positions(engine)
 
     print(f"\n[다음 거래일 피벗 감시 목록 갱신 완료: {len(new_signals)}종목]")
