@@ -8,7 +8,6 @@ def _v31_init_catalyst_filter():
 
     _KST = _ctz(_ctd(hours=9))
     _NOTES_PATH = _co.path.join("paper_logs", "catalyst_notes.json")
-    _WL_PATH = _co.path.join("paper_logs", "active_watchlist.json")
 
     def _load_notes() -> dict:
         if not _co.path.exists(_NOTES_PATH):
@@ -25,97 +24,70 @@ def _v31_init_catalyst_filter():
         with open(_NOTES_PATH, "w", encoding="utf-8") as _f:
             _cj.dump(notes, _f, ensure_ascii=False, indent=2)
 
-    def _sync_watchlist_file(notes: dict) -> None:
-        if not _co.path.exists(_WL_PATH):
-            return
-        try:
-            with open(_WL_PATH, "r", encoding="utf-8-sig") as _f:
-                wl = _cj.load(_f)
-            changed = False
-            if isinstance(wl, list):
-                for item in wl:
-                    if isinstance(item, dict):
-                        t = str(item.get("ticker", item.get("symbol", ""))).upper()
-                        cat_txt = notes.get(t, {}).get("catalyst", "")
-                        if item.get("catalyst", "") != cat_txt:
-                            item["catalyst"] = cat_txt
-                            item["has_catalyst"] = bool(cat_txt)
-                            changed = True
-            elif isinstance(wl, dict):
-                for t_raw, item in wl.items():
-                    if isinstance(item, dict):
-                        t = str(t_raw).upper()
-                        cat_txt = notes.get(t, {}).get("catalyst", "")
-                        if item.get("catalyst", "") != cat_txt:
-                            item["catalyst"] = cat_txt
-                            item["has_catalyst"] = bool(cat_txt)
-                            changed = True
-            if changed:
-                with open(_WL_PATH, "w", encoding="utf-8") as _f:
-                    _cj.dump(wl, _f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-
-    # CLI 옵션 처리 (--catalyst, --clear-catalyst, --list-catalysts)
     argv = _cs.argv[1:]
-    if "--catalyst" in argv or "--clear-catalyst" in argv or "--list-catalysts" in argv:
+    if "--catalyst" in argv or "--clear-catalyst" in argv or "--ban-catalyst" in argv or "--list-catalysts" in argv:
         notes = _load_notes()
         if "--catalyst" in argv:
             i = argv.index("--catalyst")
             if i + 2 >= len(argv):
-                print('사용법: python intraday_monitor.py --catalyst TICKER "호재 재료 사유"')
+                print('사용법: python intraday_monitor.py --catalyst TICKER "수동 확정 호재 사유"')
                 _cs.exit(1)
             tkr = argv[i + 1].strip().upper()
             reason = argv[i + 2].strip()
-            notes[tkr] = {
-                "catalyst": reason,
-                "updated_kst": _cdt.now(_KST).strftime("%Y-%m-%d %H:%M:%S"),
-            }
+            notes[tkr] = {"catalyst": reason, "ban": False, "updated_kst": _cdt.now(_KST).strftime("%Y-%m-%d %H:%M:%S")}
             _save_notes(notes)
-            _sync_watchlist_file(notes)
-            print(f"[호재 등록 완료] {tkr} -> {reason}")
+            print(f"[수동 Tier1 고정 완료] {tkr} -> {reason}")
+        elif "--ban-catalyst" in argv:
+            i = argv.index("--ban-catalyst")
+            if i + 1 >= len(argv):
+                print("사용법: python intraday_monitor.py --ban-catalyst TICKER")
+                _cs.exit(1)
+            tkr = argv[i + 1].strip().upper()
+            notes[tkr] = {"catalyst": "수동 차단", "ban": True, "updated_kst": _cdt.now(_KST).strftime("%Y-%m-%d %H:%M:%S")}
+            _save_notes(notes)
+            print(f"[수동 차단 등록 완료] {tkr}")
         elif "--clear-catalyst" in argv:
             i = argv.index("--clear-catalyst")
             if i + 1 >= len(argv):
                 print("사용법: python intraday_monitor.py --clear-catalyst TICKER")
                 _cs.exit(1)
             tkr = argv[i + 1].strip().upper()
-            removed = notes.pop(tkr, None)
+            notes.pop(tkr, None)
             _save_notes(notes)
-            _sync_watchlist_file(notes)
-            print(f"[호재 해제 완료] {tkr}" if removed else f"[안내] {tkr}는 등록된 호재가 없습니다.")
+            print(f"[수동 설정 해제 완료] {tkr} (자동 재료 강도 평가로 복귀)")
 
-        notes = _load_notes()
-        print("\n=== [현재 호재(Catalyst) 압축 감시 종목 목록] ===")
-        if not notes:
-            print(" - 등록된 호재 종목 없음 (실시간 일반 돌파 알림 100% 차단 상태)")
+        import catalyst_scorer as _csc
+        scores = _csc.evaluate_all_candidates(use_live_yf=True, force_refresh=True)
+        t1_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_1"], key=lambda x: -x["score"])
+        print("\n=== [V3.3 자동 재료 강도 필터 통과 종목 (TIER_1: 70점 이상)] ===")
+        if not t1_list:
+            print(" - TIER_1 통과 종목 없음 (실시간 일반 돌파 알림 100% 차단 상태)")
         else:
-            for k, v in sorted(notes.items()):
-                print(f" - {k:<6} | {v.get('catalyst', '')} (등록: {v.get('updated_kst', '-')})")
+            for r in t1_list:
+                print(f" - {r['ticker']:<6} | {r['summary']} | {r['headline']}")
         _cs.exit(0)
 
-    # active_watchlist.json 로드 시 호재 등록 종목만 통과시키는 훅
     _orig_json_load = _cj.load
     _announced = {"done": False}
+    _in_eval = {"active": False}
 
     def _filtered_json_load(fp, *args, **kwargs):
         data = _orig_json_load(fp, *args, **kwargs)
         fname = str(getattr(fp, "name", "") or "").replace("\\", "/")
-        if not fname.endswith("active_watchlist.json"):
+        if not fname.endswith("active_watchlist.json") or _in_eval["active"]:
             return data
 
-        notes = _load_notes()
-        approved = set(notes.keys())
+        _in_eval["active"] = True
+        try:
+            import catalyst_scorer as _csc
+            scores = _csc.evaluate_all_candidates(use_live_yf=True, force_refresh=False)
+        except Exception:
+            scores = {}
+        finally:
+            _in_eval["active"] = False
 
-        def _is_approved(tkr: str, obj=None) -> bool:
-            t = str(tkr or "").upper().strip()
-            if not t:
-                return False
-            if t in approved:
-                return True
-            if isinstance(obj, dict) and str(obj.get("catalyst", "")).strip():
-                return True
-            return False
+        if not scores:
+            return data
 
         total_cnt = 0
         kept_tickers = []
@@ -123,56 +95,22 @@ def _v31_init_catalyst_filter():
             total_cnt = len(data)
             filtered = []
             for item in data:
-                if isinstance(item, str):
-                    if _is_approved(item):
-                        filtered.append(item)
-                        kept_tickers.append(item.upper())
-                elif isinstance(item, dict):
+                if isinstance(item, dict):
                     t = str(item.get("ticker", item.get("symbol", ""))).upper()
-                    if _is_approved(t, item):
-                        if t in notes and not item.get("catalyst"):
-                            item["catalyst"] = notes[t].get("catalyst", "")
+                    sc = scores.get(t, {})
+                    if sc.get("tier") == "TIER_1":
+                        item["catalyst_headline"] = f"{sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
                         kept_tickers.append(t)
             data = filtered
-        elif isinstance(data, dict):
-            # 메타 키가 있는 래퍼 dict인지, 티커 맵인지 판별
-            list_key = None
-            for lk in ("watchlist", "tickers", "candidates", "stocks"):
-                if isinstance(data.get(lk), list):
-                    list_key = lk
-                    break
-            if list_key:
-                raw_list = data[list_key]
-                total_cnt = len(raw_list)
-                filtered = []
-                for item in raw_list:
-                    if isinstance(item, str):
-                        if _is_approved(item):
-                            filtered.append(item)
-                            kept_tickers.append(item.upper())
-                    elif isinstance(item, dict):
-                        t = str(item.get("ticker", item.get("symbol", ""))).upper()
-                        if _is_approved(t, item):
-                            filtered.append(item)
-                            kept_tickers.append(t)
-                data[list_key] = filtered
-            else:
-                total_cnt = len(data)
-                filtered_map = {}
-                for k, v in data.items():
-                    if _is_approved(k, v):
-                        filtered_map[k] = v
-                        kept_tickers.append(str(k).upper())
-                data = filtered_map
 
         if not _announced["done"]:
             _announced["done"] = True
             skipped_cnt = max(0, total_cnt - len(kept_tickers))
-            print(f"[선택과 집중 필터] 감시 후보 {total_cnt}종목 중 호재 등록 {len(kept_tickers)}종목만 실시간 리스트업 (일반 돌파 {skipped_cnt}종목 제외)")
+            print(f"[V3.3 자동 재료 강도 필터] 전체 {total_cnt}종목 중 TIER_1(70점+) {len(kept_tickers)}종목만 실시간 감시 (TIER_2/노이즈 {skipped_cnt}종목 자동 제외)")
             for t in kept_tickers:
-                reason = notes.get(t, {}).get("catalyst", "watchlist 내장 호재")
-                print(f"   * [호재 확인] {t}: {reason}")
+                sc = scores.get(t, {})
+                print(f"   * [{t}] {sc.get('summary', '')} -> {sc.get('headline', '')}")
         return data
 
     _cj.load = _filtered_json_load
