@@ -1032,7 +1032,7 @@ def run_monitor(interval_sec: int = 60) -> None:
                             print(f"   펀더멘털   : {badge} | {summary}")
                             print(f"   촉매헤드라인: {headline}")
                             print("=" * 76)
-                            chase_tag = " [추격금지:+5%초과]" if diff_pct > 5.0 else (" [추격주의:+3~5%]" if diff_pct > 3.0 else "")
+                            chase_tag = " [추격금지:+2.5%초과]" if diff_pct > 2.5 else (" [추격주의:+1.8~2.5%]" if diff_pct > 1.8 else "")
                             if _SPY_20MA_WARN_TAG and _SPY_20MA_WARN_TAG not in chase_tag: chase_tag = f'{chase_tag}{_SPY_20MA_WARN_TAG}'
                             show_silent_toast(f"★ [진입 신호] 피벗+거래량 충족{chase_tag}", f"{msg} | {headline[:55]}")
                             append_breakout_log(f"[{now_kst} KST] ★ [진입가능]{chase_tag} {msg} | 촉매: {headline}")
