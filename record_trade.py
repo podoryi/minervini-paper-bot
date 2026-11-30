@@ -63,36 +63,87 @@ def _jrn_extract_cli_extras():
     _jrn_sys.argv[:] = cleaned
     return extras
 
+def _v3_load_account_snapshot() -> dict:
+    import glob as _g
+    import json as _j
+    import os as _o
+
+    best_data = None
+    best_path = ""
+    candidates = []
+    for fixed in ("paper_state.json", "paper_account.json", "account_state.json", "state.json", "positions.json"):
+        fp = _o.path.join("paper_logs", fixed)
+        if _o.path.exists(fp):
+            candidates.append(fp)
+    for fp in sorted(_g.glob(_o.path.join("paper_logs", "*.json"))):
+        if _o.path.basename(fp) in ("position_meta.json", "active_watchlist.json", "earnings_dates_cache.json", "market_regime.json"):
+            continue
+        if fp not in candidates:
+            candidates.append(fp)
+
+    for fp in candidates:
+        try:
+            with open(fp, "r", encoding="utf-8-sig") as _f:
+                obj = _j.load(_f)
+            if isinstance(obj, dict) and any(k in obj for k in ("cash", "positions", "holdings", "open_positions", "equity", "initial_cash")):
+                best_data = obj
+                best_path = fp
+                break
+            if isinstance(obj, list) and best_data is None:
+                best_data = {"positions": obj}
+                best_path = fp
+        except Exception:
+            continue
+
+    if not best_data:
+        return {"cash": 0.0, "regime": "BEAR", "positions": {}, "path": ""}
+
+    cash = float(best_data.get("cash", best_data.get("available_cash", 0.0)) or 0.0)
+    regime = str(best_data.get("regime", best_data.get("market_regime", "BEAR")) or "BEAR").upper()
+    raw_pos = None
+    for pk in ("positions", "holdings", "open_positions", "portfolio"):
+        if pk in best_data:
+            raw_pos = best_data[pk]
+            break
+
+    pos_map = {}
+    if isinstance(raw_pos, dict):
+        for tkr, info in raw_pos.items():
+            if isinstance(info, (int, float)) and float(info) > 1e-6:
+                pos_map[str(tkr).upper()] = {"ticker": str(tkr).upper(), "shares": float(info), "avg_price": 0.0}
+                continue
+            if not isinstance(info, dict):
+                continue
+            sh = float(info.get("shares", info.get("qty", info.get("quantity", 0))) or 0.0)
+            if sh > 1e-6:
+                item = dict(info)
+                item["ticker"] = str(tkr).upper()
+                item["shares"] = sh
+                avg_px = float(info.get("avg_price", info.get("entry_price", info.get("avg_cost", info.get("buy_price", info.get("avg_entry", info.get("price", 0)))))) or 0.0)
+                if avg_px <= 0 and info.get("cost_basis"):
+                    avg_px = float(info["cost_basis"]) / sh
+                item["avg_price"] = avg_px
+                pos_map[str(tkr).upper()] = item
+    elif isinstance(raw_pos, list):
+        for info in raw_pos:
+            if not isinstance(info, dict):
+                continue
+            tkr = str(info.get("ticker", info.get("symbol", "")) or "").upper()
+            sh = float(info.get("shares", info.get("qty", info.get("quantity", 0))) or 0.0)
+            if tkr and sh > 1e-6:
+                item = dict(info)
+                item["ticker"] = tkr
+                item["shares"] = sh
+                avg_px = float(info.get("avg_price", info.get("entry_price", info.get("avg_cost", info.get("buy_price", info.get("avg_entry", info.get("price", 0)))))) or 0.0)
+                if avg_px <= 0 and info.get("cost_basis"):
+                    avg_px = float(info["cost_basis"]) / sh
+                item["avg_price"] = avg_px
+                pos_map[tkr] = item
+
+    return {"cash": cash, "regime": regime, "positions": pos_map, "path": best_path}
+
 def _jrn_read_state():
-    for fname in ("paper_state.json", "positions.json"):
-        p = _jrn_os.path.join("paper_logs", fname)
-        if _jrn_os.path.exists(p):
-            try:
-                with open(p, "r", encoding="utf-8-sig") as f:
-                    data = _jrn_json.load(f)
-                if isinstance(data, dict):
-                    cash = float(data.get("cash", 0.0))
-                    regime = str(data.get("regime", "BEAR")).upper()
-                    raw_pos = data.get("positions", {})
-                else:
-                    cash = 0.0
-                    regime = "BEAR"
-                    raw_pos = data
-                pos_map = {}
-                if isinstance(raw_pos, dict):
-                    for tkr, info in raw_pos.items():
-                        if isinstance(info, dict) and float(info.get("shares", 0)) > 0:
-                            pos_map[str(tkr).upper()] = dict(info)
-                elif isinstance(raw_pos, list):
-                    for info in raw_pos:
-                        if isinstance(info, dict) and float(info.get("shares", 0)) > 0:
-                            tkr = str(info.get("ticker", "")).upper()
-                            if tkr:
-                                pos_map[tkr] = dict(info)
-                return {"cash": cash, "regime": regime, "positions": pos_map}
-            except Exception:
-                pass
-    return {"cash": 0.0, "regime": "BEAR", "positions": {}}
+    return _v3_load_account_snapshot()
 
 def _jrn_load_meta():
     if not _jrn_os.path.exists(_JRN_META_PATH):
@@ -114,13 +165,20 @@ def _jrn_save_meta(meta):
 
 def _jrn_classify_engine(ticker, explicit_engine=""):
     if explicit_engine:
-        low = explicit_engine.lower()
-        if "b" in low or "splg" in low or "spym" in low or "rsi" in low:
-            return "Engine_B_SPLG"
-        if "c" in low or "sgov" in low or "cash" in low:
-            return "Engine_C_SGOV"
-        if "a" in low or "break" in low or "vcp" in low:
+        low = explicit_engine.strip().lower()
+        if low in ("engine_a_breakout", "engine_a", "a") or "breakout" in low or "vcp" in low:
             return "Engine_A_Breakout"
+        if low in ("engine_b_splg", "engine_b", "b") or "splg" in low or "spym" in low or "rsi" in low:
+            return "Engine_B_SPLG"
+        if low in ("engine_c_sgov", "engine_c", "c") or "sgov" in low or "cash" in low:
+            return "Engine_C_SGOV"
+        return explicit_engine.strip()
+    t = str(ticker).upper()
+    if t in ("SPLG", "SPYM"):
+        return "Engine_B_SPLG"
+    if t == "SGOV":
+        return "Engine_C_SGOV"
+    return "Engine_A_Breakout"
         return explicit_engine
     t = str(ticker).upper()
     if t in ("SPLG", "SPYM"):
@@ -169,12 +227,13 @@ def _jrn_lookup_pivot(ticker, explicit_pivot=None):
 
 def _jrn_next_trade_id(date_compact):
     seq = 1
+    date_dash = f"{date_compact[:4]}-{date_compact[4:6]}-{date_compact[6:8]}"
     if _jrn_os.path.exists(_JRN_CSV_PATH):
         try:
-            with open(_jrn_CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
+            with open(_JRN_CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
                 rows = list(_jrn_csv.DictReader(f))
-            today_rows = [r for r in rows if str(r.get("trade_id", "")).startswith(f"TRD-{date_compact}-")]
-            seq = len(today_rows) + 1
+            today_cnt = sum(1 for r in rows if str(r.get("date_kst", "")).strip() == date_dash)
+            seq = today_cnt + 1
         except Exception:
             pass
     return f"TRD-{date_compact}-{seq:03d}"
@@ -356,50 +415,31 @@ from broker_api import MockUSBroker
 import os
 import json
 def _print_sniper_levels() -> None:
-    state_path = os.path.join('paper_logs', 'paper_state.json')
-    if not os.path.exists(state_path):
-        state_path = os.path.join('paper_logs', 'positions.json')
-    if not os.path.exists(state_path):
-        return
-    try:
-        with open(state_path, 'r', encoding='utf-8-sig') as _f:
-            _st = json.load(_f)
-    except Exception:
-        return
-    _regime = str(_st.get('regime', 'BEAR')).upper() if isinstance(_st, dict) else 'BEAR'
-    _raw_pos = _st.get('positions', {}) if isinstance(_st, dict) else _st
-    _items = []
-    if isinstance(_raw_pos, dict):
-        for _tkr, _info in _raw_pos.items():
-            if isinstance(_info, dict) and float(_info.get('shares', 0)) > 0:
-                _row = dict(_info)
-                _row['ticker'] = _tkr
-                _items.append(_row)
-    elif isinstance(_raw_pos, list):
-        for _info in _raw_pos:
-            if isinstance(_info, dict) and float(_info.get('shares', 0)) > 0:
-                _items.append(dict(_info))
-    print('\n=== [스나이퍼 익절 · 순본절(+0.3%) 잠금가 가이드] ===')
+    _snap = _v3_load_account_snapshot()
+    _regime = _snap["regime"]
+    _items = list(_snap["positions"].values())
+    print()
+    print("=== [스나이퍼 익절 · 순본절(+0.3%) 잠금가 가이드] ===")
     if not _items:
-        print(f'현재 보유 종목 없음 | 레짐: {_regime} (1종목 한도 8% = $108.00)')
-        print(' -> 진입 후 규칙: -5.5% VCP 손절 | +3.0% 도달 시 순본절(+0.3%, 왕복비용 반영) 잠금 | +5.5%(1R) 50% 1차 익절 | 잔여 50% +11.0%(2R) 또는 20MA 이탈 청산')
+        print(f"현재 보유 종목 없음 | 레짐: {_regime} (1종목 한도 8% = $108.00)")
+        print(" -> 진입 후 규칙: -5.5% VCP 손절 | +3.0% 도달 시 순본절(+0.3%, 왕복비용 반영) 잠금 | +5.5%(1R) 50% 1차 익절 | 잔여 50% +11.0%(2R) 또는 20MA 이탈 청산")
         return
     hdr = f"{'티커':<6} | {'수량':>7} | {'평균단가':>9} | {'VCP손절(-5.5%)':>14} | {'본절발동(+3.0%)':>14} | {'순본절가(+0.3%)':>14} | {'1차익절(+5.5%)':>14} | {'2차목표(+11%)':>13}"
     print(hdr)
-    print('-' * len(hdr))
+    print("-" * len(hdr))
     for _p in _items:
-        _tkr = str(_p.get('ticker', 'UNK'))
-        _sh = float(_p.get('shares', 0))
-        _avg = float(_p.get('avg_price', _p.get('entry_price', 0)))
+        _tkr = str(_p.get("ticker", "UNK"))
+        _sh = float(_p.get("shares", 0))
+        _avg = float(_p.get("avg_price", 0))
         if _avg <= 0:
             continue
-        _stop = float(_p.get('stop_price', _p.get('suggested_stop', round(_avg * 0.945, 2))))
+        _stop = float(_p.get("stop_price", _p.get("stop", _p.get("suggested_stop", round(_avg * 0.945, 2)))) or round(_avg * 0.945, 2))
         _be_trig = _avg * 1.03
         _be_stop = _avg * 1.003
         _tp1 = _avg * 1.055
         _tp2 = _avg * 1.11
         print(f"{_tkr:<6} | {_sh:>7.4f} | ${_avg:>8.2f} | ${_stop:>13.2f} | ${_be_trig:>13.2f} | ${_be_stop:>13.2f} | ${_tp1:>13.2f} | ${_tp2:>12.2f}")
-    print(' * +3.0% 도달 시 감시 손절가를 왕복수수료·슬리피지(~0.27%) 반영 순본절가(+0.3%)로 상향 | +5.5% 도달 시 50% 선익절 후 잔여 20MA 트레일링')
+    print(" * +3.0% 도달 시 감시 손절가를 왕복수수료·슬리피지(~0.27%) 반영 순본절가(+0.3%)로 상향 | +5.5% 도달 시 50% 선익절 후 잔여 20MA 트레일링")
 
 def print_usage() -> None:
     print("사용법:")
