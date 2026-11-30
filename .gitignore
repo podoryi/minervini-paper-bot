@@ -13,3 +13,4 @@ paper_logs/*.csv
 paper_logs/reviews/
 paper_logs/active_watchlist.json
 paper_logs/catalyst_notes.json
+paper_logs/catalyst_scores.json

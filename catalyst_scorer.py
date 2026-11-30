@@ -136,7 +136,7 @@ def _extract_yf_news_items(ticker: str, max_items: int = 8) -> list[dict]:
 
 def _freshness_multiplier(age_days: float | None) -> tuple[float, str]:
     if age_days is None:
-        return 0.70, "날짜미상(0.70x)"
+        return 0.90, "기본가중(0.90x)"
     if age_days <= 3.0:
         return 1.25, f"{age_days:.1f}일전(초신선 1.25x)"
     if age_days <= 14.0:
@@ -147,26 +147,30 @@ def _freshness_multiplier(age_days: float | None) -> tuple[float, str]:
 
 
 def _score_headline(title: str, pub_dt: datetime | None, now_utc: datetime) -> dict:
-    if SEO_RE.search(title):
-        return {
-            "score": -100.0,
-            "event_tag": "SEO_NOISE",
-            "age_days": None,
-            "fresh_tag": "SEO노이즈제외",
-            "title": title,
-        }
-
     age_days = None
     if pub_dt is not None:
         age_days = max(0.0, (now_utc - pub_dt).total_seconds() / 86400.0)
 
-    base_pts = 10.0
+    base_pts = 0.0
     event_tag = "일반공시/뉴스"
     for tag, pts, pat in EVENT_RULES:
         if pat.search(title):
             base_pts = pts
             event_tag = tag
             break
+
+    # 하드 카탈리스트가 없는 경우에만 SEO/시황 요약 기사 배제
+    if base_pts == 0.0 and SEO_RE.search(title):
+        return {
+            "score": -100.0,
+            "event_tag": "SEO_NOISE",
+            "age_days": age_days,
+            "fresh_tag": "SEO노이즈제외",
+            "title": title,
+        }
+
+    if base_pts == 0.0:
+        base_pts = 10.0
 
     mult, fresh_tag = _freshness_multiplier(age_days)
     return {
@@ -200,6 +204,15 @@ def _calc_fundamental_synergy(item: dict) -> tuple[float, list[str]]:
         if m_eps and float(m_eps.group(1)) >= 50.0:
             bonus += 10.0
             tags.append(f"이익+{float(m_eps.group(1)):.0f}%(+10)")
+
+    if "PEAD갭+" in fsum:
+        bonus += 10.0
+        tags.append("PEAD갭(+10)")
+
+    rs_val = float(item.get("rs_score") or 0.0)
+    if rs_val >= 95.0:
+        bonus += 10.0
+        tags.append(f"RS{rs_val:.0f}(+10)")
 
     # 최근 10일 이내 어닝 발표 직후(어닝D-80 ~ D-90)인 경우 B-Tier 실적 신선도 보정
     m_earn = re.search(r"어닝D-(\d+)", fsum)
