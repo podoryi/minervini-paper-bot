@@ -25,7 +25,8 @@ LOG_DIR = "paper_logs"
 AUDIT_CSV = os.path.join(LOG_DIR, "signals_audit.csv")
 JOURNAL_CSV = os.path.join(LOG_DIR, "trades_journal.csv")
 STATE_JSON = os.path.join(LOG_DIR, "paper_state.json")
-CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
+CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_scores.json")
+MANUAL_NOTES_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
 WATCHLIST_JSON = os.path.join(LOG_DIR, "active_watchlist.json")
 INITIAL_CAPITAL = 1350.0
 
@@ -98,6 +99,20 @@ def load_catalyst_and_watchlist() -> tuple[dict, dict, int]:
     if os.path.exists(CATALYST_JSON):
         try:
             with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            scores_map = raw.get("scores", {}) if isinstance(raw, dict) else {}
+            for k, v in scores_map.items():
+                if isinstance(v, dict) and v.get("tier") == "TIER_1":
+                    arch = v.get("minervini_archetype") or v.get("event_tag", "")
+                    head = v.get("headline", "")
+                    notes[str(k).upper()] = {
+                        "catalyst": f"[{v.get('score', 0):.0f}점 | {arch}] {head}"
+                    }
+        except Exception:
+            notes = {}
+    if not notes and os.path.exists(MANUAL_NOTES_JSON):
+        try:
+            with open(MANUAL_NOTES_JSON, "r", encoding="utf-8-sig") as f:
                 raw = json.load(f)
             if isinstance(raw, dict):
                 notes = {str(k).upper(): v for k, v in raw.items() if isinstance(v, dict)}
@@ -172,7 +187,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
     lines = []
     sep = "=" * 76
     lines.append(sep)
-    lines.append(f" [Minervini V3.2 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
+    lines.append(f" [Minervini V3.4 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
     lines.append(f" 생성 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')}")
     lines.append(sep)
 
@@ -200,7 +215,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
             )
 
     # [2] V3.1 호재(Catalyst) 압축 감시 현황
-    lines.append("\n[2] 호재(Catalyst) 압축 감시 현황 (V3.1 선택과 집중)")
+    lines.append("\n[2] 미너비니 DNA 벤치마크 압축 감시 현황 (V3.4 TIER_1 자동 선별)")
     reg_count = len(cat_notes)
     if total_wl > 0:
         matched_in_wl = sum(1 for t in cat_notes if t in wl_meta)

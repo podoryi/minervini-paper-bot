@@ -27,7 +27,7 @@ except ImportError:
 KST = timezone(timedelta(hours=9))
 LOG_DIR = "paper_logs"
 AUDIT_CSV = os.path.join(LOG_DIR, "signals_audit.csv")
-CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
+CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_scores.json")
 WATCHLIST_JSON = os.path.join(LOG_DIR, "active_watchlist.json")
 STOP_LOSS_PCT = -5.5
 
@@ -63,8 +63,15 @@ def load_catalyst_tickers() -> dict:
     try:
         with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
-        if isinstance(data, dict):
-            return {str(k).upper().strip(): v for k, v in data.items() if str(k).strip()}
+        scores_map = data.get("scores", {}) if isinstance(data, dict) else {}
+        out = {}
+        for k, v in scores_map.items():
+            if isinstance(v, dict) and v.get("tier") == "TIER_1":
+                arch = v.get("minervini_archetype") or v.get("event_tag", "")
+                out[str(k).upper().strip()] = {
+                    "catalyst": f"[{v.get('score', 0):.0f}점 | {arch}] {v.get('headline', '')}"
+                }
+        return out
     except Exception:
         pass
     return {}
@@ -124,7 +131,7 @@ def load_dedup_breakout_signals(target_session: str = "") -> list:
                 px = to_float(row.get("price"))
                 piv = to_float(row.get("pivot")) or wl_pivots.get(tkr)
                 # 과거 로그에 8% 슬롯 투자금액($107.98~$108.00)이 주가로 잘못 기록된 경우 실제 피벗가로 보정
-                if px and (107.5 <= px <= 108.5) and piv and abs(px - piv) / piv > 0.08:
+                if px and (107.90 <= px <= 108.05) and piv:
                     px = piv
                 rvol = to_float(row.get("rvol"))
                 seen[key] = {
