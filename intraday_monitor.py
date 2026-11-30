@@ -180,6 +180,132 @@ def _v31_init_catalyst_filter():
 _v31_init_catalyst_filter()
 # === [END V3.1 CATALYST-ONLY FILTER] ===
 
+# === [V3.2 TIME-ADJUSTED RVOL +40% & MAX CHASE +2.5% GUARD] ===
+V32_MIN_TIME_ADJ_RVOL = 1.40   # 시간대 환산 거래량 +40% 이상 필수
+V32_MAX_PIVOT_CHASE_PCT = 2.50 # 피벗 대비 +2.5% 초과 추격 매수 금지
+
+
+def _v32_ny_now():
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    try:
+        from zoneinfo import ZoneInfo as _ZI
+        return _dt.now(_ZI("America/New_York"))
+    except Exception:
+        # Windows tzdata 미설치 시 미국 동부 표준시/서머타임 자동 계산 폴백
+        utc_now = _dt.now(_tz.utc)
+        yr = utc_now.year
+        # 3월 둘째 일요일 07:00 UTC ~ 11월 첫째 일요일 06:00 UTC
+        mar1 = _dt(yr, 3, 1, tzinfo=_tz.utc)
+        dst_start = mar1 + _td(days=(6 - mar1.weekday()) % 7 + 7, hours=7)
+        nov1 = _dt(yr, 11, 1, tzinfo=_tz.utc)
+        dst_end = nov1 + _td(days=(6 - nov1.weekday()) % 7, hours=6)
+        offset = -4 if (dst_start <= utc_now < dst_end) else -5
+        return utc_now.astimezone(_tz(_td(hours=offset)))
+
+
+def v32_calc_time_adjusted_rvol(cur_vol: float, avg_vol_50d: float, now_ny=None) -> tuple[float, float]:
+    """
+    정규장(09:30~16:00 NY, 390분) 경과 비율로 보정한 시간대 환산 RVOL 계산.
+    반환값: (time_adjusted_rvol, elapsed_pct_of_day)
+    """
+    if not avg_vol_50d or avg_vol_50d <= 0 or not cur_vol or cur_vol <= 0:
+        return 0.0, 0.0
+    if now_ny is None:
+        now_ny = _v32_ny_now()
+    open_ny = now_ny.replace(hour=9, minute=30, second=0, microsecond=0)
+    close_ny = now_ny.replace(hour=16, minute=0, second=0, microsecond=0)
+    if now_ny <= open_ny:
+        elapsed_min = 15.0
+    elif now_ny >= close_ny:
+        elapsed_min = 390.0
+    else:
+        elapsed_min = max(15.0, (now_ny - open_ny).total_seconds() / 60.0)
+    time_frac = min(elapsed_min / 390.0, 1.0)
+    expected_vol = float(avg_vol_50d) * time_frac
+    if expected_vol <= 0:
+        return 0.0, time_frac * 100.0
+    return float(cur_vol) / expected_vol, time_frac * 100.0
+
+
+def v32_evaluate_breakout_gate(
+    ticker: str,
+    price: float,
+    pivot: float,
+    cur_vol: float = 0.0,
+    avg_vol_50d: float = 0.0,
+    precomputed_rvol: float = 0.0,
+    now_ny=None,
+) -> tuple[bool, str, str]:
+    """
+    돌파 진입 품질 최종 판정:
+      1) 피벗 대비 +2.5% 초과 추격 금지
+      2) 시간대 환산 거래량 +40% (1.40x) 이상 필수
+    """
+    tkr = str(ticker or "").upper().strip()
+    px = float(price or 0.0)
+    piv = float(pivot or 0.0)
+    if piv > 0 and px > 0:
+        ext_pct = (px - piv) / piv * 100.0
+        max_px = piv * (1.0 + V32_MAX_PIVOT_CHASE_PCT / 100.0)
+        if ext_pct > V32_MAX_PIVOT_CHASE_PCT + 1e-9:
+            return (
+                False,
+                "BLOCKED_CHASE_OVER_2.5PCT",
+                f"{tkr} 추격금지 차단: 현재가 ${px:.2f} (피벗 ${piv:.2f} 대비 +{ext_pct:.2f}% > 상한 +2.50% [${max_px:.2f}])",
+            )
+    else:
+        ext_pct = 0.0
+
+    if cur_vol > 0 and avg_vol_50d > 0:
+        t_rvol, el_pct = v32_calc_time_adjusted_rvol(cur_vol, avg_vol_50d, now_ny=now_ny)
+    else:
+        t_rvol = float(precomputed_rvol or 0.0)
+        el_pct = 100.0
+
+    if t_rvol > 0 and t_rvol < V32_MIN_TIME_ADJ_RVOL - 1e-9:
+        rvol_pct = (t_rvol - 1.0) * 100.0
+        return (
+            False,
+            "BLOCKED_LOW_RVOL_40PCT",
+            f"{tkr} 거래량미달 차단: 시간대환산 RVOL {t_rvol:.2f}x ({rvol_pct:+.1f}%, 장경과 {el_pct:.0f}%) < 기준 1.40x (+40.0%)",
+        )
+
+    rvol_pct = (t_rvol - 1.0) * 100.0 if t_rvol > 0 else 0.0
+    return (
+        True,
+        "ALLOWED_V32_QUALITY",
+        f"{tkr} 품질통과: 피벗대비 +{ext_pct:.2f}% (<=+2.5%) | 시간대환산 RVOL {t_rvol:.2f}x ({rvol_pct:+.1f}% >= +40%)",
+    )
+
+
+def _v32_install_audit_hook():
+    import csv as _vcsv
+    _orig_dict_writer = _vcsv.DictWriter
+
+    class _V32GuardedDictWriter(_orig_dict_writer):
+        def writerow(self, rowdict):
+            if isinstance(rowdict, dict) and str(rowdict.get("signal_type", "")) == "ENGINE_A_BREAKOUT":
+                try:
+                    tkr = rowdict.get("ticker", "")
+                    px = float(rowdict.get("price") or rowdict.get("close") or 0.0)
+                    piv = float(rowdict.get("pivot_price") or rowdict.get("pivot") or 0.0)
+                    rvol_val = float(rowdict.get("rvol") or rowdict.get("volume_ratio") or 0.0)
+                    ok, code, msg = v32_evaluate_breakout_gate(tkr, px, piv, precomputed_rvol=rvol_val)
+                    if not ok and str(rowdict.get("audit_status", "")).startswith("ALLOWED"):
+                        rowdict["audit_status"] = code
+                        prev_tag = str(rowdict.get("gate_tag", "") or "")
+                        rowdict["gate_tag"] = f"{prev_tag}[{code}]".strip()
+                        print(f"[V3.2 진입 품질 필터 차단] {msg}")
+                except Exception:
+                    pass
+            return super().writerow(rowdict)
+
+    _vcsv.DictWriter = _V32GuardedDictWriter
+
+
+_v32_install_audit_hook()
+# === [END V3.2 RVOL & CHASE GUARD] ===
+
 import glob
 import json
 import math
