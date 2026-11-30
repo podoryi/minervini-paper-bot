@@ -8,6 +8,303 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from brokers.kiwoom_client import KiwoomUSClient
 
+# --- [PATCH] SPY 20일 이동평균선(SMA20) 필터 상태 ---
+# === V3_STRATEGY_AUDIT_PATCH_START ===
+import builtins as _v3_builtins
+import csv as _v3_csv
+import os as _v3_os
+import re as _v3_re
+import time as _v3_time
+from datetime import datetime as _v3_dt, timezone as _v3_tz, timedelta as _v3_td
+
+_v3_orig_print = _v3_builtins.print
+_V3_KST = _v3_tz(_v3_td(hours=9))
+_V3_AUDIT_PATH = _v3_os.path.join("paper_logs", "signals_audit.csv")
+_V3_AUDIT_HEADERS = [
+    "timestamp_kst", "date_kst", "signal_type", "ticker", "audit_status",
+    "gate_tag", "price", "pivot", "gap_pct", "rvol",
+    "spy_close", "spy_sma5", "spy_sma20", "spy_sma20_slope3d",
+    "spy_sma50", "spy_rsi2", "splg_close", "raw_message"
+]
+_V3_LOGGED_KEYS = set()
+_V3_GATE_STATE = {
+    "last_ts": 0.0,
+    "allow_engine_a": False,
+    "gate_status": "INIT",
+    "gate_tag": "[게이트확인중]",
+    "spy_close": 0.0,
+    "spy_prev": 0.0,
+    "spy_sma5": 0.0,
+    "spy_sma20": 0.0,
+    "spy_sma20_slope3d": 0.0,
+    "spy_sma50": 0.0,
+    "spy_rsi2": 50.0,
+    "splg_close": 0.0,
+}
+
+_V3_NON_TICKERS = {
+    "SPY", "QQQ", "IWM", "DIA", "VIX", "SMA", "EMA", "RSI", "RVOL", "VCP",
+    "PEAD", "BULL", "BEAR", "ALLOW", "BLOCK", "WARN", "KST", "EST", "EDT",
+    "USD", "KRW", "ETF", "MA", "RS", "EPS", "API", "CSV", "JSON", "OK",
+    "ERR", "INFO", "ATR", "HIGH", "LOW", "OPEN", "CLOSE", "VOL", "BUY",
+    "SELL", "HOLD", "STOP", "TP", "BE", "SPLG", "SGOV", "INIT", "ALERT"
+}
+
+def _v3_load_existing_audit_keys():
+    if not _v3_os.path.exists(_V3_AUDIT_PATH):
+        return
+    try:
+        with open(_V3_AUDIT_PATH, "r", encoding="utf-8-sig", newline="") as _f:
+            _rd = _v3_csv.DictReader(_f)
+            for _row in _rd:
+                _k = (
+                    _row.get("date_kst", ""),
+                    _row.get("signal_type", ""),
+                    _row.get("ticker", ""),
+                    _row.get("audit_status", ""),
+                )
+                _V3_LOGGED_KEYS.add(_k)
+    except Exception:
+        pass
+
+def _v3_append_audit(signal_type, ticker, audit_status, gate_tag, price="", pivot="", gap_pct="", rvol="", raw_msg=""):
+    try:
+        _now = _v3_dt.now(_V3_KST)
+        _date_str = _now.strftime("%Y-%m-%d")
+        _ts_str = _now.strftime("%Y-%m-%d %H:%M:%S")
+        _dedup_key = (_date_str, str(signal_type), str(ticker), str(audit_status))
+        if _dedup_key in _V3_LOGGED_KEYS:
+            return
+        _V3_LOGGED_KEYS.add(_dedup_key)
+
+        _v3_os.makedirs(_v3_os.path.dirname(_V3_AUDIT_PATH), exist_ok=True)
+        _file_exists = _v3_os.path.exists(_V3_AUDIT_PATH) and _v3_os.path.getsize(_V3_AUDIT_PATH) > 0
+        _st = _V3_GATE_STATE
+        with open(_V3_AUDIT_PATH, "a", encoding="utf-8-sig", newline="") as _f:
+            _wr = _v3_csv.writer(_f)
+            if not _file_exists:
+                _wr.writerow(_V3_AUDIT_HEADERS)
+            _wr.writerow([
+                _ts_str,
+                _date_str,
+                signal_type,
+                ticker,
+                audit_status,
+                gate_tag,
+                price,
+                pivot,
+                gap_pct,
+                rvol,
+                f"{_st['spy_close']:.2f}" if _st["spy_close"] else "",
+                f"{_st['spy_sma5']:.2f}" if _st["spy_sma5"] else "",
+                f"{_st['spy_sma20']:.2f}" if _st["spy_sma20"] else "",
+                f"{_st['spy_sma20_slope3d']:+.2f}" if _st["spy_sma20"] else "",
+                f"{_st['spy_sma50']:.2f}" if _st["spy_sma50"] else "",
+                f"{_st['spy_rsi2']:.2f}" if _st["spy_close"] else "",
+                f"{_st['splg_close']:.2f}" if _st["splg_close"] else "",
+                str(raw_msg).replace("\n", " ").strip()[:300],
+            ])
+    except Exception:
+        pass
+
+def _v3_refresh_market_gate(force=False):
+    _now_ts = _v3_time.time()
+    if not force and (_now_ts - _V3_GATE_STATE["last_ts"]) < 600:
+        return _V3_GATE_STATE
+    try:
+        import yfinance as _v3_yf
+        _spy_df = _v3_yf.download("SPY", period="6mo", interval="1d", progress=False, auto_adjust=False)
+        if _spy_df is None or _spy_df.empty or len(_spy_df) < 50:
+            return _V3_GATE_STATE
+        _close_s = _spy_df["Close"]
+        if hasattr(_close_s, "columns"):
+            _close_s = _close_s.iloc[:, 0]
+        _close_s = _close_s.dropna()
+
+        _c1 = float(_close_s.iloc[-1])
+        _c0 = float(_close_s.iloc[-2])
+        _sma5 = float(_close_s.tail(5).mean())
+        _sma20 = float(_close_s.tail(20).mean())
+        _sma20_prev3 = float(_close_s.iloc[-23:-3].mean()) if len(_close_s) >= 23 else _sma20
+        _slope20 = _sma20 - _sma20_prev3
+        _sma50 = float(_close_s.tail(50).mean())
+
+        _delta = _close_s.diff()
+        _gain = _delta.clip(lower=0).ewm(alpha=1.0 / 2.0, adjust=False).mean()
+        _loss = (-_delta.clip(upper=0)).ewm(alpha=1.0 / 2.0, adjust=False).mean()
+        _rs = _gain.iloc[-1] / _loss.iloc[-1] if float(_loss.iloc[-1]) != 0 else 100.0
+        _rsi2 = float(100.0 - (100.0 / (1.0 + _rs)))
+
+        _splg_px = round(_c1 / 8.5, 2)
+        try:
+            _splg_df = _v3_yf.download("SPYM", period="5d", interval="1d", progress=False, auto_adjust=False)
+            if _splg_df is not None and not _splg_df.empty:
+                _sc = _splg_df["Close"]
+                if hasattr(_sc, "columns"):
+                    _sc = _sc.iloc[:, 0]
+                if not _sc.dropna().empty:
+                    _splg_px = float(_sc.dropna().iloc[-1])
+        except Exception:
+            pass
+
+        _ok20 = _c1 >= _sma20
+        _ok50 = _c1 >= _sma50
+        _ok_slp = _slope20 > 0.0
+        _allow_a = _ok20 and (_ok50 or _ok_slp)
+
+        if _allow_a:
+            _g_status = "ALLOW"
+            _g_tag = "[정상가동:SPY이중게이트통과]"
+        elif _ok20:
+            _g_status = "BLOCK_FAKE_BOUNCE"
+            _g_tag = "[가짜반등차단:50MA하회·20MA하락]"
+        else:
+            _g_status = "BLOCK_BEAR_20MA"
+            _g_tag = "[지수약세차단:SPY20MA이탈-관망권장]"
+
+        _V3_GATE_STATE.update({
+            "last_ts": _now_ts,
+            "allow_engine_a": _allow_a,
+            "gate_status": _g_status,
+            "gate_tag": _g_tag,
+            "spy_close": _c1,
+            "spy_prev": _c0,
+            "spy_sma5": _sma5,
+            "spy_sma20": _sma20,
+            "spy_sma20_slope3d": _slope20,
+            "spy_sma50": _sma50,
+            "spy_rsi2": _rsi2,
+            "splg_close": _splg_px,
+        })
+
+        if force:
+            _slp_arr = "↑" if _slope20 > 0 else "↓"
+            _v3_orig_print("\n=== [V3.0 마켓 게이트 & Engine B(SPLG) 실시간 상태 점검] ===")
+            _v3_orig_print(
+                f"SPY: ${_c1:.2f} | 5MA: ${_sma5:.2f} | 20MA: ${_sma20:.2f}({_slp_arr}{_slope20:+.2f}) | "
+                f"50MA: ${_sma50:.2f} | RSI(2): {_rsi2:.2f}"
+            )
+            _v3_orig_print(f" -> Engine A (개별주 VCP 돌파): {_g_status} {_g_tag}")
+            _v3_append_audit(
+                "MARKET_GATE_SNAPSHOT", "SPY", _g_status, _g_tag,
+                price=f"{_c1:.2f}", raw_msg=f"SPY={_c1:.2f}, 20MA={_sma20:.2f}, 50MA={_sma50:.2f}, RSI2={_rsi2:.2f}"
+            )
+
+            if not _ok20 and _rsi2 < 10.0 and _c1 < _c0:
+                _splg_str = f"${_splg_px:.2f} (약 {max(1, round(337.5 / _splg_px))}주)" if _splg_px > 0 else "~$337.50 (25%)"
+                _eb_msg = (
+                    f"[Engine B 반등신호] SPY 20MA(${_sma20:.2f}) 하회 + RSI(2)={_rsi2:.2f} (<10) 과매도! "
+                    f"장마감(05:50 KST) 기준 SPLG {_splg_str} 진입 검토 | 청산: SPY 5MA(${_sma5:.2f}) 회복 / 손절 -2.5% / 최대 5일"
+                )
+                _v3_orig_print(f" -> { _eb_msg }")
+                _v3_append_audit(
+                    "ENGINE_B_SPLG_RSI2", "SPLG", "ALERT_SPLG_ENTRY", "[EngineB:과매도반등조건충족]",
+                    price=f"{_splg_px:.2f}" if _splg_px > 0 else "", raw_msg=_eb_msg
+                )
+            elif not _ok20:
+                _v3_orig_print(
+                    f" -> Engine B (SPLG 반등 대기): SPY 20MA 하회 중 | 현재 RSI(2)={_rsi2:.2f} (10.0 미만 및 음봉 시 알림 발송)"
+                )
+            else:
+                _v3_orig_print(" -> Engine B (SPLG 반등 비활성): SPY 20MA 상회 구간 (Engine A 전담)")
+    except Exception as _e:
+        if force:
+            _v3_orig_print(f"[V3.0 게이트 조회 경고] {_e}")
+    return _V3_GATE_STATE
+
+def _v3_extract_fields(msg):
+    _tkr = "UNKNOWN"
+    for _m in _v3_re.finditer(r"\b([A-Z]{1,5})\b", msg):
+        _cand = _m.group(1)
+        if _cand not in _V3_NON_TICKERS:
+            _tkr = _cand
+            break
+    _px_m = _v3_re.search(r"(?:현재가|가격|price|px|체결가)?\s*[:=]?\s*\$([0-9]+(?:\.[0-9]+)?)", msg, _v3_re.I)
+    _pv_m = _v3_re.search(r"(?:피벗|pivot|돌파가)\s*[:=]?\s*\$?([0-9]+(?:\.[0-9]+)?)", msg, _v3_re.I)
+    _gp_m = _v3_re.search(r"([+-]?[0-9]+(?:\.[0-9]+)?)\s*%", msg)
+    _rv_m = _v3_re.search(r"(?:RVOL|거래량배수|거래량)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)", msg, _v3_re.I)
+    return (
+        _tkr,
+        _px_m.group(1) if _px_m else "",
+        _pv_m.group(1) if _pv_m else "",
+        _gp_m.group(1) if _gp_m else "",
+        _rv_m.group(1) if _rv_m else "",
+    )
+
+def _v3_print(*args, **kwargs):
+    _sep = kwargs.get("sep", " ")
+    _msg = _sep.join(str(_a) for _a in args)
+
+    # 자기 자신의 V3 요약 출력은 패스스루
+    if "[V3.0" in _msg or "[Engine B" in _msg or "signals_audit.csv" in _msg:
+        _v3_orig_print(*args, **kwargs)
+        return
+
+    _is_signal = any(
+        _kw in _msg
+        for _kw in ("돌파", "포착", "매수", "진입", "추격", "BREAKOUT", "PIVOT", "BUY", "SIGNAL", "ENTRY")
+    )
+    if _is_signal:
+        _st = _v3_refresh_market_gate(force=False)
+        # 기존 1차 패치 단일 게이트 태그가 있다면 V3 이중 게이트 태그로 정규화
+        _clean_msg = _msg.replace("[지수약세:SPY20MA이탈-관망권장]", "").strip()
+
+        _now_kst = _v3_dt.now(_V3_KST)
+        _is_first_15m = (_now_kst.hour == 23 and 30 <= _now_kst.minute < 45)
+        _extra_tags = [_st["gate_tag"]]
+
+        if not _st["allow_engine_a"]:
+            _a_status = f"BLOCKED_{_st['gate_status']}"
+        elif _is_first_15m:
+            _a_status = "WARN_FIRST_15M"
+            _extra_tags.append("[장초반15분관찰]")
+        else:
+            _a_status = "ALLOWED"
+
+        _tkr, _px, _pv, _gp, _rv = _v3_extract_fields(_clean_msg)
+        _final_msg = f"{_clean_msg} {' '.join(_extra_tags)}"
+        _v3_append_audit(
+            "ENGINE_A_BREAKOUT", _tkr, _a_status, " ".join(_extra_tags),
+            price=_px, pivot=_pv, gap_pct=_gp, rvol=_rv, raw_msg=_final_msg
+        )
+        _v3_orig_print(_final_msg, **{k: v for k, v in kwargs.items() if k != "sep"})
+        return
+
+    _v3_orig_print(*args, **kwargs)
+
+_v3_load_existing_audit_keys()
+_v3_builtins.print = _v3_print
+_v3_refresh_market_gate(force=True)
+# === V3_STRATEGY_AUDIT_PATCH_END ===
+_SPY_20MA_WARN_TAG = ''
+
+def _init_spy_20ma_filter() -> str:
+    global _SPY_20MA_WARN_TAG
+    try:
+        import yfinance as _yf
+        _hist = _yf.Ticker('SPY').history(period='3mo', interval='1d')
+        if _hist is None or _hist.empty or 'Close' not in _hist.columns:
+            _hist = _yf.download('SPY', period='3mo', interval='1d', progress=False)
+        _closes = _hist['Close'].dropna()
+        if hasattr(_closes, 'columns'):
+            _closes = _closes.iloc[:, 0].dropna()
+        if len(_closes) >= 20:
+            _last_c = float(_closes.iloc[-1])
+            _sma20 = float(_closes.tail(20).mean())
+            if _last_c < _sma20:
+                _SPY_20MA_WARN_TAG = ' [지수약세:SPY20MA이탈-관망권장]'
+                print(f'[지수필터] SPY ${_last_c:.2f} < 20MA ${_sma20:.2f} -> 약세 구간 경고 태그 활성화')
+            else:
+                _SPY_20MA_WARN_TAG = ''
+                print(f'[지수필터] SPY ${_last_c:.2f} >= 20MA ${_sma20:.2f} -> 단기 추세 양호 (정상)')
+        else:
+            print('[지수필터] SPY 20일선 계산 데이터 부족 -> 경고 태그 미적용')
+    except Exception as _e:
+        _SPY_20MA_WARN_TAG = ''
+        print(f'[지수필터] SPY 조회 예외 발생({_e}) -> 기본 모드로 계속 진행')
+    return _SPY_20MA_WARN_TAG
+
+
 US_TZ = ZoneInfo("America/New_York")
 KST_TZ = ZoneInfo("Asia/Seoul")
 ALERT_LOG_PATH = "paper_logs/intraday_breakouts.txt"
@@ -428,6 +725,7 @@ def run_monitor(interval_sec: int = 60) -> None:
                             print(f"   촉매헤드라인: {headline}")
                             print("=" * 76)
                             chase_tag = " [추격금지:+5%초과]" if diff_pct > 5.0 else (" [추격주의:+3~5%]" if diff_pct > 3.0 else "")
+                            if _SPY_20MA_WARN_TAG and _SPY_20MA_WARN_TAG not in chase_tag: chase_tag = f'{chase_tag}{_SPY_20MA_WARN_TAG}'
                             show_silent_toast(f"★ [진입 신호] 피벗+거래량 충족{chase_tag}", f"{msg} | {headline[:55]}")
                             append_breakout_log(f"[{now_kst} KST] ★ [진입가능]{chase_tag} {msg} | 촉매: {headline}")
                     else:
@@ -457,4 +755,5 @@ def run_monitor(interval_sec: int = 60) -> None:
 
 
 if __name__ == "__main__":
+    _init_spy_20ma_filter()
     run_monitor(interval_sec=60)
