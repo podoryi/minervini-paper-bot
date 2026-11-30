@@ -29,6 +29,7 @@ LOG_DIR = "paper_logs"
 WL_PATH = os.path.join(LOG_DIR, "active_watchlist.json")
 SCORES_PATH = os.path.join(LOG_DIR, "catalyst_scores.json")
 MANUAL_PATH = os.path.join(LOG_DIR, "catalyst_notes.json")
+ARCHETYPES_PATH = "minervini_archetypes.json"
 
 TIER1_THRESHOLD = 70.0
 TIER2_THRESHOLD = 45.0
@@ -225,6 +226,58 @@ def _calc_fundamental_synergy(item: dict) -> tuple[float, list[str]]:
     return bonus, tags
 
 
+
+def _match_minervini_archetype(item: dict, event_tag: str) -> tuple[float, int, str]:
+    """
+    현재 후보의 재료·RS·매출성장·가속 지표를 미너비니 실전 매수 원형 DB와 비교해
+    (추가보너스점수, 유사도_퍼센트, 매칭원형설명) 반환
+    """
+    if not os.path.exists(ARCHETYPES_PATH):
+        return 0.0, 0, "-"
+    try:
+        with open(ARCHETYPES_PATH, "r", encoding="utf-8-sig") as f:
+            db = json.load(f)
+        archs = db.get("archetypes", [])
+    except Exception:
+        return 0.0, 0, "-"
+
+    fsum = str(item.get("fund_summary") or "")
+    rs_val = float(item.get("rs_score") or 0.0)
+    m_rev = re.search(r"매출YoY:([+-]?\d+(?:\.\d+)?)%", fsum)
+    rev_yoy = float(m_rev.group(1)) if m_rev else 0.0
+    has_accel = ("선행2Q가속" in fsum) or ("컨센서스상향" in fsum) or ("PEAD갭+" in fsum)
+
+    best_sim = 0
+    best_bonus = 0.0
+    best_label = "-"
+
+    for a in archs:
+        if event_tag not in a.get("event_tags", []):
+            continue
+        # 4대 조건 유사도 산출 (재료일치 45% + RS 20% + 매출성장 20% + 가속/PEAD 15%)
+        sim = 45
+        if rs_val >= float(a.get("min_rs", 90.0)):
+            sim += 20
+        elif rs_val >= 85.0:
+            sim += 10
+
+        if rev_yoy >= float(a.get("min_rev_yoy", 15.0)):
+            sim += 20
+        elif rev_yoy > 0:
+            sim += 10
+
+        if has_accel:
+            sim += 15
+
+        if sim > best_sim:
+            best_sim = sim
+            best_bonus = round(float(a.get("bonus_pts", 10.0)) * (sim / 100.0), 1)
+            winners = "/".join(a.get("historical_winners", [])[:2])
+            best_label = f"{a['name']}[{winners}형 {sim}%]"
+
+    return best_bonus, best_sim, best_label
+
+
 def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = False) -> dict:
     """
     active_watchlist.json 전체 후보를 평가해 티커별 재료 강도 결과를 반환하고 저장합니다.
@@ -316,11 +369,12 @@ def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = Fals
             best = {"score": 0.0, "event_tag": "뉴스없음", "age_days": None, "fresh_tag": "-", "title": ""}
 
         fund_bonus, fund_tags = _calc_fundamental_synergy(item)
+        arch_bonus, arch_sim, arch_label = _match_minervini_archetype(item, best["event_tag"])
 
         if best["score"] < 0:
             raw_total = 0.0
         else:
-            raw_total = min(100.0, best["score"] + fund_bonus)
+            raw_total = min(100.0, best["score"] + fund_bonus + arch_bonus)
 
         if raw_total >= TIER1_THRESHOLD:
             tier = "TIER_1"
@@ -330,7 +384,8 @@ def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = Fals
             tier = "NOISE"
 
         f_tag_str = ", ".join(fund_tags) if fund_tags else "펀더멘털보너스없음"
-        summary = f"[{tier} {raw_total:.0f}점] {best['event_tag']} · {best['fresh_tag']} | {f_tag_str}"
+        arch_str = f" | 미너비니DNA: {arch_label}" if arch_sim > 0 else ""
+        summary = f"[{tier} {raw_total:.0f}점] {best['event_tag']} · {best['fresh_tag']}{arch_str} | {f_tag_str}"
 
         results[tkr] = {
             "ticker": tkr,
@@ -338,6 +393,8 @@ def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = Fals
             "score": round(raw_total, 1),
             "event_tag": best["event_tag"],
             "fresh_tag": best["fresh_tag"],
+            "minervini_sim_pct": arch_sim,
+            "minervini_archetype": arch_label,
             "headline": best["title"],
             "summary": summary,
         }
@@ -383,12 +440,12 @@ def main():
     print(f" [Minervini V3.3 전체 후보군 재료 강도(Catalyst Strength) 자동 평가 결과]")
     print(f" 총 {len(ranked)}종목 스캔 -> TIER_1(자동통과): {len(t1)}종목 | TIER_2(보조관찰): {len(t2)}종목 | NOISE(차단): {len(nz)}종목")
     print(sep)
-    print(f" {'등급':<7} | {'점수':>5} | {'티커':<6} | {'이벤트 / 신선도':<32} | 선별된 핵심 헤드라인")
+    print(f" {'등급':<7} | {'점수':>5} | {'티커':<6} | {'미너비니 실전 표본 매칭':<34} | 선별된 핵심 헤드라인")
     print("-" * 96)
     for r in ranked:
-        ev_fr = f"{r['event_tag']} ({r['fresh_tag']})"
-        head = (r["headline"] or "-")[:48]
-        print(f" {r['tier']:<7} | {r['score']:>4.0f}점 | {r['ticker']:<6} | {ev_fr:<32} | {head}")
+        arch_col = r.get("minervini_archetype") if r.get("minervini_sim_pct", 0) > 0 else f"{r['event_tag']}"
+        head = (r["headline"] or "-")[:44]
+        print(f" {r['tier']:<7} | {r['score']:>4.0f}점 | {r['ticker']:<6} | {arch_col:<34} | {head}")
     print(sep)
 
 

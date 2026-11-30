@@ -1,0 +1,46 @@
+{
+  "version": "V3.4",
+  "description": "Mark Minervini USIC & MPA Historical Winner Catalyst Archetypes",
+  "archetypes": [
+    {
+      "id": "INDEX_INCLUSION",
+      "name": "지수편입·패시브수급형",
+      "historical_winners": ["TSLA(2020)", "PLTR", "APP", "SMCI"],
+      "event_tags": ["S-Tier(지수편입)"],
+      "min_rs": 92.0,
+      "min_rev_yoy": 15.0,
+      "requires_acceleration": true,
+      "bonus_pts": 15.0
+    },
+    {
+      "id": "REGULATORY_FDA_CE",
+      "name": "FDA·의료기기승인돌파형",
+      "historical_winners": ["TGTX", "DXCM", "PODD", "ISRG"],
+      "event_tags": ["S-Tier(FDA/CE최종승인)", "A-Tier(FDA접수/임상성공)"],
+      "min_rs": 94.0,
+      "min_rev_yoy": 20.0,
+      "requires_acceleration": false,
+      "bonus_pts": 12.0
+    },
+    {
+      "id": "CODE33_GUIDANCE",
+      "name": "가이던스상향·Code33형",
+      "historical_winners": ["CELH", "ELF", "IOT", "NVDA"],
+      "event_tags": ["A-Tier(가이던스상향)", "B-Tier(어닝서프라이즈)"],
+      "min_rs": 95.0,
+      "min_rev_yoy": 25.0,
+      "requires_acceleration": true,
+      "bonus_pts": 15.0
+    },
+    {
+      "id": "CONTRACT_BUYBACK",
+      "name": "대형수주·자사주매입형",
+      "historical_winners": ["DKS", "ANF", "CLS"],
+      "event_tags": ["A-Tier(대형수주/자사주)", "S-Tier(M&A/인수합병)"],
+      "min_rs": 90.0,
+      "min_rev_yoy": 10.0,
+      "requires_acceleration": false,
+      "bonus_pts": 10.0
+    }
+  ]
+}
