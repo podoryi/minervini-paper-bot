@@ -7,3 +7,7 @@ bot_deploy.zip
 
 paper_logs/intraday_breakouts.txt
 paper_logs/earnings_dates_cache.json
+_archive_bak/
+*.bak
+paper_logs/*.csv
+paper_logs/reviews/
