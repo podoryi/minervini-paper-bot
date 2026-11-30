@@ -179,13 +179,6 @@ def _jrn_classify_engine(ticker, explicit_engine=""):
     if t == "SGOV":
         return "Engine_C_SGOV"
     return "Engine_A_Breakout"
-        return explicit_engine
-    t = str(ticker).upper()
-    if t in ("SPLG", "SPYM"):
-        return "Engine_B_SPLG"
-    if t == "SGOV":
-        return "Engine_C_SGOV"
-    return "Engine_A_Breakout"
 
 def _jrn_lookup_pivot(ticker, explicit_pivot=None):
     if explicit_pivot is not None and explicit_pivot > 0:
