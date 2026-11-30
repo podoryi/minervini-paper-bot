@@ -376,6 +376,9 @@ def _v3_load_existing_audit_keys():
         pass
 
 def _v3_append_audit(signal_type, ticker, audit_status, gate_tag, price="", pivot="", gap_pct="", rvol="", raw_msg=""):
+    # [V3.2.1 IGNORE WATCHLIST CARD PRINT]
+    if '주($' in str(raw_msg) and '피벗 $' in str(raw_msg):
+        return
     try:
         _now = _v3_dt.now(_V3_KST)
         _date_str = _now.strftime("%Y-%m-%d")

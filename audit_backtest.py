@@ -70,28 +70,30 @@ def load_catalyst_tickers() -> dict:
     return {}
 
 
-def load_watchlist_tickers() -> set:
+def load_watchlist_pivots() -> dict:
+    """active_watchlist.json에서 티커별 실제 pivot_price 매핑 로드"""
     if not os.path.exists(WATCHLIST_JSON):
-        return set()
+        return {}
     try:
         with open(WATCHLIST_JSON, "r", encoding="utf-8-sig") as f:
             wl = json.load(f)
-        out = set()
-        if isinstance(wl, list):
-            for x in wl:
-                if isinstance(x, str):
-                    out.add(x.upper().strip())
-                elif isinstance(x, dict):
-                    t = str(x.get("ticker", x.get("symbol", ""))).upper().strip()
-                    if t:
-                        out.add(t)
-        elif isinstance(wl, dict):
-            for k in wl.keys():
-                if k not in ("watchlist", "tickers", "candidates", "stocks"):
-                    out.add(str(k).upper().strip())
+        out = {}
+        items = wl if isinstance(wl, list) else (
+            wl.get("watchlist") or wl.get("tickers") or wl.get("candidates") or []
+            if isinstance(wl, dict) else []
+        )
+        if isinstance(wl, dict) and not items:
+            items = [dict(v, ticker=k) if isinstance(v, dict) else {"ticker": k} for k, v in wl.items()]
+        for x in items:
+            if isinstance(x, str):
+                out[x.upper().strip()] = None
+            elif isinstance(x, dict):
+                t = str(x.get("ticker", x.get("symbol", ""))).upper().strip()
+                if t:
+                    out[t] = to_float(x.get("pivot_price"))
         return out
     except Exception:
-        return set()
+        return {}
 
 
 def load_dedup_breakout_signals(target_session: str = "") -> list:
@@ -118,8 +120,12 @@ def load_dedup_breakout_signals(target_session: str = "") -> list:
 
             key = (tkr, sess)
             if key not in seen:
+                wl_pivots = load_watchlist_pivots()
                 px = to_float(row.get("price"))
-                piv = to_float(row.get("pivot"))
+                piv = to_float(row.get("pivot")) or wl_pivots.get(tkr)
+                # 과거 로그에 8% 슬롯 투자금액($107.98~$108.00)이 주가로 잘못 기록된 경우 실제 피벗가로 보정
+                if px and (107.5 <= px <= 108.5) and piv and abs(px - piv) / piv > 0.08:
+                    px = piv
                 rvol = to_float(row.get("rvol"))
                 seen[key] = {
                     "ticker": tkr,
@@ -254,7 +260,7 @@ def summarize_group(rows: list) -> dict:
 
 def build_backtest_report(target_session: str = "") -> tuple[str, list]:
     cat_notes = load_catalyst_tickers()
-    wl_tickers = load_watchlist_tickers()
+    wl_tickers = set(load_watchlist_pivots().keys())
     raw_signals = load_dedup_breakout_signals(target_session)
 
     if not raw_signals:
@@ -301,7 +307,7 @@ def build_backtest_report(target_session: str = "") -> tuple[str, list]:
         return f"{v:+6.2f}%" if v is not None else f"{wait_label:>7}"
 
     lines.append("\n[2] 호재 등록군 (Catalyst) 종목별 상세 추적")
-    lines.append(f" {'세션일':<10} | {'티커':<6} | {'포착가':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 호재 재료")
+    lines.append(f" {'세션일':<10} | {'티커':<6} | {'기준피벗':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 호재 재료")
     lines.append("-" * 88)
     for r in cat_rows:
         px_s = f"${r['signal_price']:.2f}" if r["signal_price"] else "-"
@@ -313,7 +319,7 @@ def build_backtest_report(target_session: str = "") -> tuple[str, list]:
         )
 
     lines.append("\n[3] 제외된 일반 돌파군 (Non-Catalyst) 종목별 상세 추적")
-    lines.append(f" {'세션일':<10} | {'티커':<6} | {'포착가':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 차단 상태")
+    lines.append(f" {'세션일':<10} | {'티커':<6} | {'기준피벗':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 차단 상태")
     lines.append("-" * 88)
     for r in gen_rows:
         px_s = f"${r['signal_price']:.2f}" if r["signal_price"] else "-"
