@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.0 일일 장 마감 복기 및 누적 성과 리포트 (daily_review.py)
-- paper_logs/signals_audit.csv  : 시황 게이트 상태, 차단/통과 돌파 종목, Engine B 알림 집계
-- paper_logs/trades_journal.csv : 당일 체결 내역, 누적 승률, 순손익($/%), 엔진별 성과 분해
-- paper_logs/paper_state.json   : 현재 현금 잔고 및 보유 포지션 요약
+Minervini V3.2 일일 장 마감 복기 및 누적 성과 리포트 (daily_review.py)
+- paper_logs/catalyst_notes.json  : V3.1 호재(Catalyst) 압축 감시 종목 목록
+- paper_logs/active_watchlist.json: 전체 스크리닝 후보 대비 일반 돌파 제외 수 산출
+- paper_logs/signals_audit.csv    : 시황 게이트, V3.2 거래량 미달(+40%)·추격 금지(+2.5%) 차단 집계
+- paper_logs/trades_journal.csv   : 당일 체결 내역, 누적 승률, 순손익($/%), 엔진별 성과 분해
+- paper_logs/paper_state.json     : 현재 현금 잔고 및 보유 포지션 요약
 """
 
 import argparse
@@ -23,6 +25,8 @@ LOG_DIR = "paper_logs"
 AUDIT_CSV = os.path.join(LOG_DIR, "signals_audit.csv")
 JOURNAL_CSV = os.path.join(LOG_DIR, "trades_journal.csv")
 STATE_JSON = os.path.join(LOG_DIR, "paper_state.json")
+CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
+WATCHLIST_JSON = os.path.join(LOG_DIR, "active_watchlist.json")
 INITIAL_CAPITAL = 1350.0
 
 
@@ -41,7 +45,7 @@ def to_float(val, default=None):
 def to_us_session_date(ts_str: str, fallback_date: str = "") -> str:
     """
     KST 타임스탬프를 미국장 개장일(US Session Date)로 정규화.
-    예: 2026-12-01 02:30:00 KST -> 2026-11-30 미장 세션에 귀속
+    예: 2026-12-01 01:40:00 KST -> 2026-11-30 미장 세션에 귀속
     """
     s = (ts_str or "").strip()
     if len(s) >= 16:
@@ -85,10 +89,62 @@ def load_account_state() -> dict:
         return {"cash": INITIAL_CAPITAL, "regime": "BEAR", "positions": {}}
 
 
+def load_catalyst_and_watchlist() -> tuple[dict, dict, int]:
+    """
+    catalyst_notes.json(등록 호재)과 active_watchlist.json(전체 후보 메타) 로드.
+    반환: (notes_dict, wl_meta_by_ticker, total_watchlist_count)
+    """
+    notes = {}
+    if os.path.exists(CATALYST_JSON):
+        try:
+            with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                notes = {str(k).upper(): v for k, v in raw.items() if isinstance(v, dict)}
+        except Exception:
+            notes = {}
+
+    wl_meta = {}
+    total_wl = 0
+    if os.path.exists(WATCHLIST_JSON):
+        try:
+            with open(WATCHLIST_JSON, "r", encoding="utf-8-sig") as f:
+                wl = json.load(f)
+            items = []
+            if isinstance(wl, list):
+                items = wl
+            elif isinstance(wl, dict):
+                list_key = next((k for k in ("watchlist", "tickers", "candidates", "stocks") if isinstance(wl.get(k), list)), None)
+                if list_key:
+                    items = wl[list_key]
+                else:
+                    for k, v in wl.items():
+                        if isinstance(v, dict):
+                            item_copy = dict(v)
+                            item_copy.setdefault("ticker", k)
+                            items.append(item_copy)
+                        elif isinstance(v, str):
+                            items.append({"ticker": v})
+            total_wl = len(items)
+            for item in items:
+                if isinstance(item, str):
+                    wl_meta[item.upper()] = {"ticker": item.upper()}
+                elif isinstance(item, dict):
+                    t = str(item.get("ticker", item.get("symbol", ""))).upper().strip()
+                    if t:
+                        wl_meta[t] = item
+        except Exception:
+            wl_meta = {}
+            total_wl = 0
+
+    return notes, wl_meta, total_wl
+
+
 def build_report(target_session: str = "") -> tuple[str, str]:
     audit_rows = read_csv_rows(AUDIT_CSV)
     journal_rows = read_csv_rows(JOURNAL_CSV)
     state = load_account_state()
+    cat_notes, wl_meta, total_wl = load_catalyst_and_watchlist()
 
     for r in audit_rows:
         r["_session"] = to_us_session_date(r.get("timestamp_kst", ""), r.get("date_kst", ""))
@@ -114,14 +170,13 @@ def build_report(target_session: str = "") -> tuple[str, str]:
     day_trades = [r for r in journal_rows if r["_session"] == target_session]
 
     lines = []
-    sep = "=" * 72
-    sub = "-" * 72
+    sep = "=" * 76
     lines.append(sep)
-    lines.append(f" [Minervini V3.0 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
+    lines.append(f" [Minervini V3.2 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
     lines.append(f" 생성 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')}")
     lines.append(sep)
 
-    # 1. 계좌 및 포지션 스냅샷
+    # [1] 계좌 및 포지션 스냅샷
     cash = state["cash"]
     pos_map = state["positions"]
     invested = sum(
@@ -144,8 +199,35 @@ def build_report(target_session: str = "") -> tuple[str, str]:
                 f"   * {tkr}: {sh:.4f}주 @ 평단 ${avg:.2f} | 순본절가(+0.3%): ${avg * 1.003:.2f} | 1차익절(+5.5%): ${avg * 1.055:.2f}"
             )
 
-    # 2. 당일 시황 게이트 및 신호 감사 (signals_audit.csv)
-    lines.append(f"\n[2] 당일 시황 게이트 및 포착·차단 신호 요약 ({target_session})")
+    # [2] V3.1 호재(Catalyst) 압축 감시 현황
+    lines.append("\n[2] 호재(Catalyst) 압축 감시 현황 (V3.1 선택과 집중)")
+    reg_count = len(cat_notes)
+    if total_wl > 0:
+        matched_in_wl = sum(1 for t in cat_notes if t in wl_meta)
+        excluded_cnt = max(0, total_wl - matched_in_wl)
+        lines.append(
+            f" - 감시 압축률: 전체 후보 {total_wl}종목 중 호재 등록 {reg_count}종목 집중 감시 (일반 기술적 돌파 {excluded_cnt}종목 제외)"
+        )
+    else:
+        lines.append(f" - 현재 호재 등록 감시 종목: {reg_count}종목")
+
+    if not cat_notes:
+        lines.append(" - 등록된 호재 종목 없음 (실시간 일반 돌파 알림 100% 차단 상태)")
+    else:
+        for tkr in sorted(cat_notes.keys()):
+            reason = cat_notes[tkr].get("catalyst", "")
+            meta = wl_meta.get(tkr, {})
+            piv = to_float(meta.get("pivot_price"))
+            rs = to_float(meta.get("rs_score"))
+            meta_txt = ""
+            if piv is not None and rs is not None:
+                meta_txt = f" [피벗 ${piv:.2f} / 추격상한 ${piv * 1.025:.2f} | RS {rs:.1f}]"
+            elif piv is not None:
+                meta_txt = f" [피벗 ${piv:.2f} / 추격상한 ${piv * 1.025:.2f}]"
+            lines.append(f"   * {tkr:<5}{meta_txt} -> {reason}")
+
+    # [3] 당일 시황 게이트 및 포착·차단 신호 요약 (V3.0 / V3.2)
+    lines.append(f"\n[3] 당일 시황 게이트 및 포착·차단 신호 상세 요약 ({target_session})")
     if not day_audits:
         lines.append(" - 해당 세션에 기록된 signals_audit.csv 로그가 없습니다.")
     else:
@@ -166,32 +248,77 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         lines.append(f" - 마켓 게이트 판정: {g_stat} {g_tag}")
 
         eng_a = [r for r in day_audits if r.get("signal_type") == "ENGINE_A_BREAKOUT"]
-        blocked_rows = [r for r in eng_a if str(r.get("audit_status", "")).startswith("BLOCKED")]
         warn15_rows = [r for r in eng_a if r.get("audit_status") == "WARN_FIRST_15M"]
-        allowed_rows = [r for r in eng_a if r.get("audit_status") == "ALLOWED"]
+        allowed_rows = [r for r in eng_a if str(r.get("audit_status", "")).startswith("ALLOWED")]
+        blocked_rows = [
+            r for r in eng_a
+            if str(r.get("audit_status", "")).startswith("BLOCKED")
+            or str(r.get("audit_status", "")).startswith("BLOCK_")
+        ]
         eng_b_rows = [r for r in day_audits if r.get("signal_type") == "ENGINE_B_SPLG_RSI2"]
 
-        blocked_tkrs = sorted({r.get("ticker", "") for r in blocked_rows if r.get("ticker")})
-        allowed_tkrs = sorted({r.get("ticker", "") for r in allowed_rows if r.get("ticker")})
-        warn15_tkrs = sorted({r.get("ticker", "") for r in warn15_rows if r.get("ticker")})
+        # V3.2 & 레짐 차단 세부 분류
+        chase_blocks = []
+        rvol_blocks = []
+        bear_blocks = []
+        other_blocks = []
+        for r in blocked_rows:
+            st = str(r.get("audit_status", "") or "").upper()
+            gt = str(r.get("gate_tag", "") or "").upper()
+            matched_v32 = False
+            if "CHASE_OVER_2.5PCT" in st or "CHASE_OVER_2.5PCT" in gt:
+                chase_blocks.append(r)
+                matched_v32 = True
+            if "LOW_RVOL_40PCT" in st or "LOW_RVOL_40PCT" in gt:
+                rvol_blocks.append(r)
+                matched_v32 = True
+            if "BLOCK_BEAR" in st or "BLOCK_BEAR" in gt or st in ("BLOCKED", "BLOCKED_REGIME"):
+                bear_blocks.append(r)
+            elif not matched_v32:
+                other_blocks.append(r)
+
+        def _tkrs(rows):
+            return sorted({r.get("ticker", "") for r in rows if r.get("ticker")})
+
+        allowed_tkrs = _tkrs(allowed_rows)
+        warn15_tkrs = _tkrs(warn15_rows)
+        blocked_tkrs = _tkrs(blocked_rows)
 
         lines.append(
-            f" - Engine A (VCP 돌파): 총 {len(eng_a)}건 포착 -> 통과 {len(allowed_tkrs)}종목({len(allowed_rows)}건) / "
-            f"장초반15분유예 {len(warn15_tkrs)}종목 / 필터차단 {len(blocked_tkrs)}종목({len(blocked_rows)}건)"
+            f" - Engine A (VCP 돌파): 총 {len(eng_a)}건 포착 -> 최종통과 {len(allowed_tkrs)}종목({len(allowed_rows)}건) / "
+            f"장초반15분유예 {len(warn15_tkrs)}종목({len(warn15_rows)}건) / 필터차단 {len(blocked_tkrs)}종목({len(blocked_rows)}건)"
         )
         if allowed_tkrs:
-            lines.append(f"   * [게이트 통과 티커]: {', '.join(allowed_tkrs)}")
+            lines.append(f"   * [최종 진입 허용 티커]: {', '.join(allowed_tkrs)}")
         if warn15_tkrs:
             lines.append(f"   * [장초반 15분 관찰 티커]: {', '.join(warn15_tkrs)}")
-        if blocked_tkrs:
-            lines.append(f"   * [필터 차단 티커 (사후추적용)]: {', '.join(blocked_tkrs)}")
+
+        # 차단 사유별 상세 분해 (V3.0 레짐 vs V3.2 거래량 미달 vs V3.2 추격 금지)
+        lines.append(" - [차단 사유별 상세 분해]")
+        lines.append(
+            f"   * 지수 약세 게이트 차단 (BLOCK_BEAR)        : {len(bear_blocks)}건"
+            + (f" ({', '.join(_tkrs(bear_blocks))})" if bear_blocks else "")
+        )
+        lines.append(
+            f"   * V3.2 추격 금지 차단 (+2.5% 상한 초과)    : {len(chase_blocks)}건"
+            + (f" ({', '.join(_tkrs(chase_blocks))})" if chase_blocks else "")
+        )
+        lines.append(
+            f"   * V3.2 거래량 미달 차단 (환산 RVOL < +40%) : {len(rvol_blocks)}건"
+            + (f" ({', '.join(_tkrs(rvol_blocks))})" if rvol_blocks else "")
+        )
+        if other_blocks:
+            lines.append(
+                f"   * 기타 필터 차단                           : {len(other_blocks)}건 ({', '.join(_tkrs(other_blocks))})"
+            )
+
         lines.append(
             f" - Engine B (SPYM/SPLG RSI<10 반등): 알림 {len(eng_b_rows)}건"
             + (" -> 과매도 반등 진입 조건 충족!" if eng_b_rows else " (대기)")
         )
 
-    # 3. 당일 체결 내역 (trades_journal.csv - Session)
-    lines.append(f"\n[3] 당일 매수·매도 체결 내역 ({target_session})")
+    # [4] 당일 체결 내역 (trades_journal.csv - Session)
+    lines.append(f"\n[4] 당일 매수·매도 체결 내역 ({target_session})")
     if not day_trades:
         lines.append(" - 당일 체결 기록 없음 (관망 또는 기존 포지션 유지)")
     else:
@@ -213,8 +340,8 @@ def build_report(target_session: str = "") -> tuple[str, str]:
                     f" - [SELL] {tkr} ({eng}) {sh}주 @ ${px} | 순수익 {npct}% (${nusd}, 보유 {hdays}일) | {t.get('note', '')}"
                 )
 
-    # 4. 누적 성과 통계 (trades_journal.csv - All Time)
-    lines.append("\n[4] 누적 실전·모의투자 성과 통계 (trades_journal.csv 전체)")
+    # [5] 누적 성과 통계 (trades_journal.csv - All Time)
+    lines.append("\n[5] 누적 실전·모의투자 성과 통계 (trades_journal.csv 전체)")
     buys = [r for r in journal_rows if str(r.get("action", "")).upper() == "BUY"]
     sells = [r for r in journal_rows if str(r.get("action", "")).upper() == "SELL"]
 
@@ -249,7 +376,6 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         )
         lines.append(f" - 평균 보유일수: {avg_hold:.1f}일 | 평균 진입 피벗 슬리피지: {avg_slip_txt}")
 
-        # 엔진별 분해
         by_eng = defaultdict(list)
         for r in sells:
             by_eng[r.get("engine") or "UNKNOWN"].append(r)
@@ -270,7 +396,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Minervini V3.0 일일 장 마감 & 누적 성과 리포트")
+    parser = argparse.ArgumentParser(description="Minervini V3.2 일일 장 마감 & 누적 성과 리포트")
     parser.add_argument("--date", type=str, default="", help="조회할 미국장 세션 날짜 (YYYY-MM-DD, 기본값: 최신 세션)")
     parser.add_argument("--save", action="store_true", help="paper_logs/reviews/review_YYYY-MM-DD.txt 파일로 저장")
     args = parser.parse_args()
