@@ -143,9 +143,9 @@ def simulate_trades(
             if rvol < min_rvol:
                 continue
 
-            # 추격 매수 상한 필터 (+2.5% 초과 금지)
-            chase_pct = (float(row["Close"]) - piv) / piv * 100.0
-            if chase_pct > max_chase_pct:
+            # 장중 체결 현실화: 시가(Open)가 피벗 대비 +max_chase_pct% 이내에서 출발해야 피벗 돌파 시 체결 가능
+            open_ext_pct = (float(row["Open"]) - piv) / piv * 100.0
+            if open_ext_pct > max_chase_pct:
                 continue
 
             # V3.0 SPY 이중 마켓 게이트
