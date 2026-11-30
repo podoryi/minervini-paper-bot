@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.4 필터 적용 기간별(1개월 / 3개월 / 1년) 백테스트 검증기 (backtest_v34_periods.py)
-- V3.4 TIER_1 재료 필터 + V3.0 SPY 이중 게이트 + V3.2 RVOL(+40%)·추격(+2.5%) 제한 + V3.1 순본절(+3.0%->+0.3%) 규칙을
-  최근 1개월(21거래일), 3개월(63거래일), 1년(252거래일) 일봉 데이터에 적용해 필터 미적용 대조군과 비교합니다.
+Minervini V3.4 필터 적용 기간별(1개월 / 3개월 / 1년) 정밀 백테스트 검증기 (backtest_v34_periods.py)
+- 일반 20일 VCP 돌파(PIVOT20)뿐만 아니라 호재·어닝 갭상승(+3.5% 이상 & 거래량 1.35x+) 이후
+  3~15거래일 타이트 응축 베이스를 형성하고 고점을 재돌파하는 [PEAD Base Pivot]을 함께 포착합니다.
+- 4가지 전략군 비교:
+  (1) V3.4 풀스택 (TIER_1 4종목 + PEAD베이스 + SPY 20MA 게이트 + RVOL>=1.40x + 추격<=+2.5%)
+  (2) V3.4 확장군 (전체 20종목 + PEAD베이스 + SPY 20MA 게이트 + RVOL>=1.40x + 추격<=+2.5%)
+  (3) 필터 미적용 (전체 20종목 + 게이트 OFF + RVOL>=1.20x + 추격<=+5.0%)
+  (4) V3.4 제외군 (NOISE 16종목 + 게이트 OFF)
 """
 
 import json
@@ -64,7 +69,7 @@ def load_universe() -> tuple[list[str], set[str], set[str]]:
     return all_tickers, tier1_set, noise_set
 
 
-def download_clean_history(tickers: list[str], days_back: int = 420) -> dict[str, pd.DataFrame]:
+def download_clean_history(tickers: list[str], days_back: int = 430) -> dict[str, pd.DataFrame]:
     start_dt = (datetime.now(KST).date() - timedelta(days=days_back)).strftime("%Y-%m-%d")
     end_dt = (datetime.now(KST).date() + timedelta(days=2)).strftime("%Y-%m-%d")
 
@@ -77,14 +82,17 @@ def download_clean_history(tickers: list[str], days_back: int = 420) -> dict[str
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = [c[0] for c in df.columns]
             df = df[["Open", "High", "Low", "Close", "Volume"]].dropna().copy()
-            df.index = pd.to_datetime(df.index).tz_localize(None)
+            idx = pd.to_datetime(df.index)
+            df.index = idx.tz_localize(None) if idx.tz is not None else idx
+            df = df[~df.index.duplicated(keep="last")]
+
             df["SMA10"] = df["Close"].rolling(10).mean()
             df["SMA20"] = df["Close"].rolling(20).mean()
             df["SMA50"] = df["Close"].rolling(50).mean()
             df["SMA20_SLOPE3"] = df["SMA20"] - df["SMA20"].shift(3)
             df["AVG_VOL50"] = df["Volume"].rolling(50).mean()
             df["PIVOT20"] = df["High"].shift(1).rolling(20).max()
-            # VCP 응축 근사: 직전 10일 고저 변동폭이 20일 변동폭보다 축소
+
             rng10 = (df["High"].shift(1).rolling(10).max() - df["Low"].shift(1).rolling(10).min()) / df["Close"].shift(1)
             rng20 = (df["High"].shift(1).rolling(20).max() - df["Low"].shift(1).rolling(20).min()) / df["Close"].shift(1)
             df["IS_TIGHT"] = rng10 <= (rng20 * 0.85)
@@ -94,12 +102,55 @@ def download_clean_history(tickers: list[str], days_back: int = 420) -> dict[str
     return cache
 
 
+def find_pead_base_pivot(df: pd.DataFrame, i: int) -> float:
+    """
+    i번째 거래일 직전 3~15거래일 이내에 촉매 갭/급등(+3.5% 갭 또는 +6% 장대양봉 + 거래량 1.35x+)이 발생한 뒤
+    고점 대비 16% 이내 깊이로 횡보 응축한 PEAD 베이스의 돌파 피벗가를 반환합니다.
+    """
+    if i < 55:
+        return 0.0
+
+    opens = df["Open"].values
+    highs = df["High"].values
+    lows = df["Low"].values
+    closes = df["Close"].values
+    vols = df["Volume"].values
+    avg_vols = df["AVG_VOL50"].values
+
+    for k in range(3, 16):
+        g_idx = i - k
+        if g_idx < 1:
+            break
+        prev_c = closes[g_idx - 1]
+        avg_v = avg_vols[g_idx]
+        if prev_c <= 0 or pd.isna(avg_v) or avg_v <= 0:
+            continue
+
+        gap_pct = (opens[g_idx] - prev_c) / prev_c * 100.0
+        surge_pct = (closes[g_idx] - prev_c) / prev_c * 100.0
+        vol_mult = vols[g_idx] / avg_v
+
+        if (gap_pct >= 3.5 or surge_pct >= 6.0) and vol_mult >= 1.35:
+            shelf_hi = float(highs[g_idx:i].max())
+            shelf_lo = float(lows[g_idx:i].min())
+            if shelf_hi <= 0:
+                continue
+            depth_pct = (shelf_hi - shelf_lo) / shelf_hi * 100.0
+            # 최근 3일 응축 폭이 9% 이내로 잠겨 있어야 유효 베이스로 인정
+            tight3_pct = (float(highs[i - 3 : i].max()) - float(lows[i - 3 : i].min())) / shelf_hi * 100.0
+            if depth_pct <= 16.0 and tight3_pct <= 9.0:
+                return shelf_hi
+
+    return 0.0
+
+
 def simulate_trades(
     hist_map: dict[str, pd.DataFrame],
     spy_df: pd.DataFrame,
     target_tickers: set[str],
     lookback_bars: int,
     use_spy_gate: bool,
+    use_pead_base: bool,
     min_rvol: float,
     max_chase_pct: float,
 ) -> dict:
@@ -116,34 +167,38 @@ def simulate_trades(
         if df is None or df.empty:
             continue
 
-        sub_idx = df.index[(df.index >= start_date) & (df.index <= end_date)]
         cooldown_until = None
-
-        for dt in sub_idx:
+        for i in range(55, len(df)):
+            dt = df.index[i]
+            if dt < start_date or dt > end_date:
+                continue
             if cooldown_until is not None and dt <= cooldown_until:
                 continue
 
-            row = df.loc[dt]
-            piv = float(row["PIVOT20"]) if pd.notna(row["PIVOT20"]) else 0.0
+            row = df.iloc[i]
             avg_v = float(row["AVG_VOL50"]) if pd.notna(row["AVG_VOL50"]) else 0.0
             sma50 = float(row["SMA50"]) if pd.notna(row["SMA50"]) else 0.0
-            if piv <= 0 or avg_v <= 0 or sma50 <= 0:
+            if avg_v <= 0 or sma50 <= 0 or float(row["Close"]) <= sma50:
                 continue
 
-            # 기본 상승 추세(Stage 2 근사): 종가 > 50MA 및 단기 응축(IS_TIGHT)
-            if float(row["Close"]) <= sma50 or not bool(row["IS_TIGHT"]):
+            # 피벗 산정: (1) PEAD 갭상승 후 응축 베이스 피벗 우선, (2) 일반 20일 VCP 응축 피벗
+            pead_piv = find_pead_base_pivot(df, i) if use_pead_base else 0.0
+            vcp_piv = (float(row["PIVOT20"]) if pd.notna(row["PIVOT20"]) else 0.0) if bool(row["IS_TIGHT"]) else 0.0
+
+            piv = pead_piv if pead_piv > 0 else vcp_piv
+            if piv <= 0:
                 continue
 
-            # 돌파 조건: 고가가 20일 피벗 돌파 & 종가가 피벗 상회
+            # 장중 피벗 돌파 + 종가 피벗 위 안착
             if float(row["High"]) <= piv or float(row["Close"]) < piv:
                 continue
 
-            # 거래량 배수(RVOL) 필터
+            # 시간대/일봉 RVOL 기준 충족
             rvol = float(row["Volume"]) / avg_v
             if rvol < min_rvol:
                 continue
 
-            # 장중 체결 현실화: 시가(Open)가 피벗 대비 +max_chase_pct% 이내에서 출발해야 피벗 돌파 시 체결 가능
+            # 시가(Open)가 피벗 대비 +max_chase_pct% 이내에서 출발해 추격 상한 내 진입 가능해야 함
             open_ext_pct = (float(row["Open"]) - piv) / piv * 100.0
             if open_ext_pct > max_chase_pct:
                 continue
@@ -160,14 +215,8 @@ def simulate_trades(
                 if s_50 > 0 and (s_close < s_50 and s_slp < 0):
                     continue
 
-            # 진입 체결가: 피벗가와 당일 시가 중 높은 가격 (추격 상한 내 체결)
             entry_px = max(piv, float(row["Open"]))
-            if (entry_px - piv) / piv * 100.0 > max_chase_pct:
-                entry_px = piv * (1.0 + max_chase_pct / 100.0)
-
-            # 향후 최대 MAX_HOLD_DAYS 거래일 동안 V3.1 청산 규칙 시뮬레이션
-            pos_loc = df.index.get_loc(dt)
-            fwd = df.iloc[pos_loc + 1 : pos_loc + 1 + MAX_HOLD_DAYS]
+            fwd = df.iloc[i + 1 : i + 1 + MAX_HOLD_DAYS]
             if fwd.empty:
                 continue
 
@@ -191,23 +240,19 @@ def simulate_trades(
 
                 cur_stop = be_lock_px if be_armed else stop_px
 
-                # 1) 손절 또는 순본절 터치 확인
                 if lo <= cur_stop:
                     fill_stop = min(op, cur_stop) if op < cur_stop else cur_stop
                     rem_weight = 0.5 if half_sold else 1.0
                     realized_pct += ((fill_stop - entry_px) / entry_px * 100.0) * rem_weight
                     break
 
-                # 2) +3.0% 도달 시 순본절(+0.3%) 무장
                 if hi >= be_trig_px:
                     be_armed = True
 
-                # 3) +5.5%(1R) 도달 시 절반 분할 익절
                 if not half_sold and hi >= t1r_px:
                     realized_pct += TARGET_1R_PCT * 0.5
                     half_sold = True
 
-                # 4) 절반 익절 후 10일선 종가 이탈 시 잔여 물량 추세 청산
                 if half_sold and s10 > 0 and cl < s10:
                     realized_pct += ((cl - entry_px) / entry_px * 100.0) * 0.5
                     break
@@ -235,7 +280,6 @@ def simulate_trades(
     tot_usd = sum(t["net_usd"] for t in trades)
     cum_pct = (tot_usd / INITIAL_CAPITAL) * 100.0
 
-    # 자산 곡선 기반 최대 낙폭(MDD) 계산
     eq = INITIAL_CAPITAL
     peak = INITIAL_CAPITAL
     max_dd = 0.0
@@ -261,7 +305,7 @@ def simulate_trades(
 def main():
     all_tickers, tier1_set, noise_set = load_universe()
     print(f"[백테스트 준비] 전체 후보 {len(all_tickers)}종목 | V3.4 TIER_1: {sorted(tier1_set)} | NOISE 제외군: {len(noise_set)}종목")
-    print("[데이터 수집] SPY 및 후보 20종목 최근 1년+ 일봉 다운로드 중...")
+    print("[데이터 수집] SPY 및 후보 20종목 최근 1년+ 일봉 조회 중...")
 
     hist_map = download_clean_history(["SPY"] + all_tickers, days_back=430)
     spy_df = hist_map.get("SPY")
@@ -275,9 +319,9 @@ def main():
         ("최근 1년 (252거래일)", 252),
     ]
 
-    sep = "=" * 96
+    sep = "=" * 98
     print("\n" + sep)
-    print(" [Minervini V3.4 필터 적용 기간별(1개월 · 3개월 · 1년) 시뮬레이션 성과 비교]")
+    print(" [Minervini V3.4 필터 + PEAD 베이스 돌파 적용 기간별(1개월 · 3개월 · 1년) 성과 비교]")
     print(f" 기준 시드: ${INITIAL_CAPITAL:,.2f} (1슬롯 ${SLOT_SIZE:,.2f}) | 손절 -5.5% | 본절잠금 +3.0%->+0.3% | 1R +5.5% | 비용 0.27%")
     print(sep)
 
@@ -285,33 +329,23 @@ def main():
         d_start = spy_df.index[-min(bars, len(spy_df))].strftime("%Y-%m-%d")
         d_end = spy_df.index[-1].strftime("%Y-%m-%d")
 
-        # 1) V3.4 풀스택 적용군 (TIER_1 4종목 + SPY 게이트 + RVOL >= 1.40x + 추격 <= +2.5%)
-        res_v34 = simulate_trades(
-            hist_map, spy_df, tier1_set, bars,
-            use_spy_gate=True, min_rvol=1.40, max_chase_pct=2.5,
-        )
-        # 2) 필터 미적용 대조군 (전체 20종목 + 게이트 OFF + RVOL >= 1.20x + 추격 <= +5.0%)
-        res_raw = simulate_trades(
-            hist_map, spy_df, set(all_tickers), bars,
-            use_spy_gate=False, min_rvol=1.20, max_chase_pct=5.0,
-        )
-        # 3) 제외된 NOISE 16종목군 (필터가 걸러낸 종목들의 실제 성적)
-        res_noise = simulate_trades(
-            hist_map, spy_df, noise_set, bars,
-            use_spy_gate=False, min_rvol=1.20, max_chase_pct=5.0,
-        )
+        r1 = simulate_trades(hist_map, spy_df, tier1_set, bars, use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5)
+        r2 = simulate_trades(hist_map, spy_df, set(all_tickers), bars, use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5)
+        r3 = simulate_trades(hist_map, spy_df, set(all_tickers), bars, use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0)
+        r4 = simulate_trades(hist_map, spy_df, noise_set, bars, use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0)
 
         print(f"\n▶ {p_label}  [{d_start} ~ {d_end}]")
-        print(f" {'전략 구분':<28} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
-        print("-" * 96)
+        print(f" {'전략 구분':<32} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
+        print("-" * 98)
         for name, r in [
-            ("① V3.4 필터 적용 (TIER_1 4종목)", res_v34),
-            ("② 필터 미적용 (전체 20종목)", res_raw),
-            ("③ V3.4 제외군 (NOISE 16종목)", res_noise),
+            ("① V3.4 풀스택 (TIER_1 4종목)", r1),
+            ("② V3.4 가드 (전체 20종목)", r2),
+            ("③ 필터 미적용 (전체 20종목)", r3),
+            ("④ V3.4 제외군 (NOISE 16종목)", r4),
         ]:
             pf_str = "INF" if r["pf"] >= 90 else f"{r['pf']:.2f}"
             print(
-                f" {name:<26} | {r['trades']:>4}건 | {r['win_rate']:>6.1f}% | {pf_str:>5} | "
+                f" {name:<30} | {r['trades']:>4}건 | {r['win_rate']:>6.1f}% | {pf_str:>5} | "
                 f"{r['avg_ret']:>+7.2f}% | ${r['tot_usd']:>+9.2f} | {r['cum_pct']:>+8.2f}% | {r['mdd_pct']:>6.2f}%"
             )
 
