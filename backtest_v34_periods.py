@@ -1,14 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.4 필터 적용 기간별(1개월 / 3개월 / 1년) 정밀 백테스트 검증기 (backtest_v34_periods.py)
-- 일반 20일 VCP 돌파(PIVOT20)뿐만 아니라 호재·어닝 갭상승(+3.5% 이상 & 거래량 1.35x+) 이후
-  3~15거래일 타이트 응축 베이스를 형성하고 고점을 재돌파하는 [PEAD Base Pivot]을 함께 포착합니다.
-- 4가지 전략군 비교:
-  (1) V3.4 풀스택 (TIER_1 4종목 + PEAD베이스 + SPY 20MA 게이트 + RVOL>=1.40x + 추격<=+2.5%)
-  (2) V3.4 확장군 (전체 20종목 + PEAD베이스 + SPY 20MA 게이트 + RVOL>=1.40x + 추격<=+2.5%)
-  (3) 필터 미적용 (전체 20종목 + 게이트 OFF + RVOL>=1.20x + 추격<=+5.0%)
-  (4) V3.4 제외군 (NOISE 16종목 + 게이트 OFF)
+Minervini V3.5 차등 슬롯(TIER_1 100% $108 / TIER_2 50% $54 / NOISE 차단) 적용
+기간별(1개월 / 3개월 / 1년) 백테스트 검증기 (backtest_v34_periods.py)
 """
 
 import json
@@ -31,7 +25,8 @@ WL_PATH = os.path.join("paper_logs", "active_watchlist.json")
 SCORES_PATH = os.path.join("paper_logs", "catalyst_scores.json")
 
 INITIAL_CAPITAL = 1350.0
-SLOT_SIZE = 108.0
+BASE_SLOT_SIZE = 108.0       # TIER_1 (70점+): 100% 정상 슬롯 ($108.00)
+TIER2_SLOT_SCALE = 0.5       # TIER_2 (50~69점): 50% 축소 슬롯 ($54.00)
 STOP_LOSS_PCT = -5.5
 BE_TRIGGER_PCT = 3.0
 BE_LOCK_PCT = 0.3
@@ -40,7 +35,7 @@ ROUND_TRIP_COST_PCT = 0.27
 MAX_HOLD_DAYS = 12
 
 
-def load_universe() -> tuple[list[str], set[str], set[str]]:
+def load_universe() -> tuple[list[str], set[str], set[str], set[str]]:
     if not os.path.exists(WL_PATH):
         raise FileNotFoundError(f"{WL_PATH} 파일이 없습니다.")
     with open(WL_PATH, "r", encoding="utf-8-sig") as f:
@@ -55,18 +50,25 @@ def load_universe() -> tuple[list[str], set[str], set[str]]:
     all_tickers = sorted(set(all_tickers))
 
     tier1_set = set()
+    tier2_set = set()
     if os.path.exists(SCORES_PATH):
         with open(SCORES_PATH, "r", encoding="utf-8-sig") as f:
             sc_data = json.load(f).get("scores", {})
         for t, info in sc_data.items():
-            if isinstance(info, dict) and info.get("tier") == "TIER_1":
-                tier1_set.add(t.upper().strip())
+            if not isinstance(info, dict):
+                continue
+            tk = t.upper().strip()
+            tr = str(info.get("tier") or "").upper().strip()
+            if tr == "TIER_1":
+                tier1_set.add(tk)
+            elif tr == "TIER_2":
+                tier2_set.add(tk)
 
-    if not tier1_set:
+    if not tier1_set and not tier2_set:
         tier1_set = {t for t in all_tickers if t in ("SN", "KNSA", "TGTX", "HAE")}
 
-    noise_set = set(all_tickers) - tier1_set
-    return all_tickers, tier1_set, noise_set
+    noise_set = set(all_tickers) - tier1_set - tier2_set
+    return all_tickers, tier1_set, tier2_set, noise_set
 
 
 def download_clean_history(tickers: list[str], days_back: int = 430) -> dict[str, pd.DataFrame]:
@@ -104,8 +106,8 @@ def download_clean_history(tickers: list[str], days_back: int = 430) -> dict[str
 
 def find_pead_base_pivot(df: pd.DataFrame, i: int) -> float:
     """
-    i번째 거래일 직전 3~15거래일 이내에 촉매 갭/급등(+3.5% 갭 또는 +6% 장대양봉 + 거래량 1.35x+)이 발생한 뒤
-    고점 대비 16% 이내 깊이로 횡보 응축한 PEAD 베이스의 돌파 피벗가를 반환합니다.
+    i번째 거래일 직전 3~15거래일 이내 촉매 갭/급등(+3.5% 갭 또는 +6% 장대양봉 + 거래량 1.35x+) 이후
+    고점 대비 16% 이내 깊이로 응축한 PEAD 베이스의 돌파 피벗가를 반환합니다.
     """
     if i < 55:
         return 0.0
@@ -136,7 +138,6 @@ def find_pead_base_pivot(df: pd.DataFrame, i: int) -> float:
             if shelf_hi <= 0:
                 continue
             depth_pct = (shelf_hi - shelf_lo) / shelf_hi * 100.0
-            # 최근 3일 응축 폭이 9% 이내로 잠겨 있어야 유효 베이스로 인정
             tight3_pct = (float(highs[i - 3 : i].max()) - float(lows[i - 3 : i].min())) / shelf_hi * 100.0
             if depth_pct <= 16.0 and tight3_pct <= 9.0:
                 return shelf_hi
@@ -153,9 +154,10 @@ def simulate_trades(
     use_pead_base: bool,
     min_rvol: float,
     max_chase_pct: float,
+    slot_scale_map: dict[str, float] | None = None,
 ) -> dict:
     spy_dates = spy_df.index[-lookback_bars:]
-    if len(spy_dates) == 0:
+    if len(spy_dates) == 0 or not target_tickers:
         return {"trades": 0, "win_rate": 0.0, "pf": 0.0, "avg_ret": 0.0, "tot_usd": 0.0, "cum_pct": 0.0, "mdd_pct": 0.0}
 
     start_date = spy_dates[0]
@@ -166,6 +168,11 @@ def simulate_trades(
         df = hist_map.get(tkr)
         if df is None or df.empty:
             continue
+
+        scale = float(slot_scale_map.get(tkr, 1.0)) if slot_scale_map else 1.0
+        if scale <= 0.0:
+            continue
+        eff_slot_usd = BASE_SLOT_SIZE * scale
 
         cooldown_until = None
         for i in range(55, len(df)):
@@ -181,7 +188,6 @@ def simulate_trades(
             if avg_v <= 0 or sma50 <= 0 or float(row["Close"]) <= sma50:
                 continue
 
-            # 피벗 산정: (1) PEAD 갭상승 후 응축 베이스 피벗 우선, (2) 일반 20일 VCP 응축 피벗
             pead_piv = find_pead_base_pivot(df, i) if use_pead_base else 0.0
             vcp_piv = (float(row["PIVOT20"]) if pd.notna(row["PIVOT20"]) else 0.0) if bool(row["IS_TIGHT"]) else 0.0
 
@@ -189,21 +195,17 @@ def simulate_trades(
             if piv <= 0:
                 continue
 
-            # 장중 피벗 돌파 + 종가 피벗 위 안착
             if float(row["High"]) <= piv or float(row["Close"]) < piv:
                 continue
 
-            # 시간대/일봉 RVOL 기준 충족
             rvol = float(row["Volume"]) / avg_v
             if rvol < min_rvol:
                 continue
 
-            # 시가(Open)가 피벗 대비 +max_chase_pct% 이내에서 출발해 추격 상한 내 진입 가능해야 함
             open_ext_pct = (float(row["Open"]) - piv) / piv * 100.0
             if open_ext_pct > max_chase_pct:
                 continue
 
-            # V3.0 SPY 이중 마켓 게이트
             if use_spy_gate and dt in spy_df.index:
                 srow = spy_df.loc[dt]
                 s_close = float(srow["Close"])
@@ -262,8 +264,8 @@ def simulate_trades(
                 realized_pct += ((last_cl - entry_px) / entry_px * 100.0) * rem_weight
 
             net_pct = realized_pct - ROUND_TRIP_COST_PCT
-            net_usd = SLOT_SIZE * (net_pct / 100.0)
-            trades.append({"entry_dt": dt, "exit_dt": exit_dt, "ticker": tkr, "net_pct": net_pct, "net_usd": net_usd})
+            net_usd = eff_slot_usd * (net_pct / 100.0)
+            trades.append({"entry_dt": dt, "exit_dt": exit_dt, "ticker": tkr, "slot_usd": eff_slot_usd, "net_pct": net_pct, "net_usd": net_usd})
             cooldown_until = exit_dt
 
     if not trades:
@@ -303,8 +305,22 @@ def simulate_trades(
 
 
 def main():
-    all_tickers, tier1_set, noise_set = load_universe()
-    print(f"[백테스트 준비] 전체 후보 {len(all_tickers)}종목 | V3.4 TIER_1: {sorted(tier1_set)} | NOISE 제외군: {len(noise_set)}종목")
+    all_tickers, tier1_set, tier2_set, noise_set = load_universe()
+    active_v35_set = tier1_set | tier2_set
+
+    # V3.5 차등 슬롯 매핑 (TIER_1: 1.0x=$108, TIER_2: 0.5x=$54, NOISE: 0.0x=차단)
+    v35_scale_map = {t: 1.0 for t in tier1_set}
+    v35_scale_map.update({t: TIER2_SLOT_SCALE for t in tier2_set})
+
+    # 전체 20종목에 V3.5 차등 슬롯(TIER_1 $108 / 비-TIER_1 $54)을 적용한 동적 유입 시뮬레이션 맵
+    all_tiered_scale_map = {t: (1.0 if t in tier1_set else TIER2_SLOT_SCALE) for t in all_tickers}
+
+    print(
+        f"[V3.5 백테스트 준비] 전체 {len(all_tickers)}종목 | "
+        f"TIER_1($108, 100%): {sorted(tier1_set)} ({len(tier1_set)}개) | "
+        f"TIER_2($54, 50%): {sorted(tier2_set)} ({len(tier2_set)}개) | "
+        f"NOISE(차단): {len(noise_set)}개"
+    )
     print("[데이터 수집] SPY 및 후보 20종목 최근 1년+ 일봉 조회 중...")
 
     hist_map = download_clean_history(["SPY"] + all_tickers, days_back=430)
@@ -319,33 +335,53 @@ def main():
         ("최근 1년 (252거래일)", 252),
     ]
 
-    sep = "=" * 98
+    sep = "=" * 102
     print("\n" + sep)
-    print(" [Minervini V3.4 필터 + PEAD 베이스 돌파 적용 기간별(1개월 · 3개월 · 1년) 성과 비교]")
-    print(f" 기준 시드: ${INITIAL_CAPITAL:,.2f} (1슬롯 ${SLOT_SIZE:,.2f}) | 손절 -5.5% | 본절잠금 +3.0%->+0.3% | 1R +5.5% | 비용 0.27%")
+    print(" [Minervini V3.5 차등 슬롯(TIER_1 $108 / TIER_2 $54 / NOISE 차단) 기간별 성과 비교]")
+    print(f" 기준 시드: ${INITIAL_CAPITAL:,.2f} | TIER_1 슬롯: $108.00 | TIER_2 슬롯: $54.00 | 손절 -5.5% | 본절잠금 +3.0%->+0.3%")
     print(sep)
 
     for p_label, bars in periods:
         d_start = spy_df.index[-min(bars, len(spy_df))].strftime("%Y-%m-%d")
         d_end = spy_df.index[-1].strftime("%Y-%m-%d")
 
-        r1 = simulate_trades(hist_map, spy_df, tier1_set, bars, use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5)
-        r2 = simulate_trades(hist_map, spy_df, set(all_tickers), bars, use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5)
-        r3 = simulate_trades(hist_map, spy_df, set(all_tickers), bars, use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0)
-        r4 = simulate_trades(hist_map, spy_df, noise_set, bars, use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0)
+        # 1) V3.5 실전 적용군 (TIER_1 $108 + TIER_2 $54 + NOISE 차단 + 전 가드)
+        r1 = simulate_trades(
+            hist_map, spy_df, active_v35_set, bars,
+            use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5,
+            slot_scale_map=v35_scale_map,
+        )
+        # 2) V3.5 동적 유입 시뮬레이션 (TIER_1 $108 + 나머지 후보 $54 축소 슬롯 + 전 가드)
+        r2 = simulate_trades(
+            hist_map, spy_df, set(all_tickers), bars,
+            use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5,
+            slot_scale_map=all_tiered_scale_map,
+        )
+        # 3) 필터 미적용 대조군 (전체 20종목 균등 $108 + 게이트 OFF)
+        r3 = simulate_trades(
+            hist_map, spy_df, set(all_tickers), bars,
+            use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0,
+            slot_scale_map=None,
+        )
+        # 4) V3.5 제외군 (NOISE 16종목 단독 역검증)
+        r4 = simulate_trades(
+            hist_map, spy_df, noise_set, bars,
+            use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0,
+            slot_scale_map=None,
+        )
 
         print(f"\n▶ {p_label}  [{d_start} ~ {d_end}]")
-        print(f" {'전략 구분':<32} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
-        print("-" * 98)
+        print(f" {'전략 구분':<36} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
+        print("-" * 102)
         for name, r in [
-            ("① V3.4 풀스택 (TIER_1 4종목)", r1),
-            ("② V3.4 가드 (전체 20종목)", r2),
-            ("③ 필터 미적용 (전체 20종목)", r3),
-            ("④ V3.4 제외군 (NOISE 16종목)", r4),
+            ("① V3.5 실전 (TIER_1 $108+TIER_2 $54)", r1),
+            ("② V3.5 차등가드 (20종목 $108/$54)", r2),
+            ("③ 필터 미적용 (20종목 균등 $108)", r3),
+            ("④ V3.5 제외군 (NOISE 차단목록)", r4),
         ]:
             pf_str = "INF" if r["pf"] >= 90 else f"{r['pf']:.2f}"
             print(
-                f" {name:<30} | {r['trades']:>4}건 | {r['win_rate']:>6.1f}% | {pf_str:>5} | "
+                f" {name:<34} | {r['trades']:>4}건 | {r['win_rate']:>6.1f}% | {pf_str:>5} | "
                 f"{r['avg_ret']:>+7.2f}% | ${r['tot_usd']:>+9.2f} | {r['cum_pct']:>+8.2f}% | {r['mdd_pct']:>6.2f}%"
             )
 
