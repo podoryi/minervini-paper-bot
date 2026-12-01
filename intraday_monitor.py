@@ -792,7 +792,7 @@ KST_TZ = ZoneInfo("Asia/Seoul")
 ALERT_LOG_PATH = "paper_logs/intraday_breakouts.txt"
 VOL_MULTIPLIER_REQ = 1.50  # 진입 기준: 50일 평균 거래량 대비 150% 이상
 ALLOC_PCT = 0.10           # 종목당 계좌 비중 10%
-STOP_LOSS_PCT = 0.07       # 손절 기준 -7%
+STOP_LOSS_PCT = 0.055      # V4.1-SEPA 손절 기준 -5.5% (1R)
 
 
 def load_dotenv_local(path: str = ".env") -> None:
@@ -897,7 +897,7 @@ def calc_position_sizing(
     suggested_stop: float | None = None,
     alloc_pct: float | None = None,
 ) -> tuple[float, float, float]:
-    """레짐 연동 비중 기준 (소수점 4자리 매수주수, 실투자금, VCP suggested_stop 또는 -7% 손절가) 반환"""
+    """레짐 연동 비중 기준 (소수점 4자리 매수주수, 실투자금, VCP suggested_stop 또는 -5.5%(1R) 손절가) 반환"""
     use_pct = float(alloc_pct) if alloc_pct is not None else float(ALLOC_PCT)
     alloc = equity * use_pct
     shares = math.floor((alloc / price) * 10000) / 10000.0 if price > 0 else 0.0
@@ -1226,7 +1226,7 @@ def run_monitor(interval_sec: int = 60) -> None:
         for t, p, pv, dp, v, rvp, evp, sh, inv, stp in sorted(ready_entries, key=lambda x: x[6], reverse=True):
             print(
                 f"  ★ [진입가능] {t:<5} ${p:7.2f} / 피벗 ${pv:7.2f} ({dp:+.2f}%) | "
-                f"예상거래량 {evp:4.0f}% | 10%매수: {sh}주(${inv:.2f}) | 손절(-7%): ${stp:.2f}"
+                f"예상거래량 {evp:4.0f}% | SEPA슬롯: {sh}주(${inv:.2f}) | 손절(-5.5%): ${stp:.2f}"
             )
         for t, p, pv, dp, v, rvp, evp in sorted(price_only, key=lambda x: x[6], reverse=True):
             print(f"  ☆ [거래대기] {t:<5} ${p:7.2f} / 피벗 ${pv:7.2f} ({dp:+.2f}%) | 예상거래량 {evp:4.0f}% (현재 {rvp:3.0f}%, {v:,}주)")
