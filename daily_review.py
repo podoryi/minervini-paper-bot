@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.2 일일 장 마감 복기 및 누적 성과 리포트 (daily_review.py)
-- paper_logs/catalyst_notes.json  : V3.1 호재(Catalyst) 압축 감시 종목 목록
-- paper_logs/active_watchlist.json: 전체 스크리닝 후보 대비 일반 돌파 제외 수 산출
-- paper_logs/signals_audit.csv    : 시황 게이트, V3.2 거래량 미달(+40%)·추격 금지(+2.5%) 차단 집계
-- paper_logs/trades_journal.csv   : 당일 체결 내역, 누적 승률, 순손익($/%), 엔진별 성과 분해
-- paper_logs/paper_state.json     : 현재 현금 잔고 및 보유 포지션 요약
+Minervini V4.1-SEPA 일일 장 마감 & 누적 성과 리포트 (daily_review.py)
+- paper_logs/catalyst_scores.json : V4.1-SEPA TIER_1(100% 슬롯) / TIER_2(50% 슬롯) / NOISE·피인수 차단
+- paper_logs/active_watchlist.json: 전체 스크리닝 후보 대비 차단 종목 수 산출
+- paper_logs/signals_audit.csv    : SPY 레짐 게이트 및 돌파·추격금지·거래량미달 차단 집계
+- paper_logs/paper_trades.csv     : V4.1-SEPA 청산 사유(2R익절·8주룰·클라이맥스·20MA이탈·본절잠금·손절) 분해
+- paper_logs/paper_state.json     : 현금(SGOV) 잔고, 보유 포지션 목표가(1R/2R/8주룰) 요약
 """
 
 import argparse
@@ -23,8 +23,10 @@ if hasattr(sys.stdout, "reconfigure"):
 KST = timezone(timedelta(hours=9))
 LOG_DIR = "paper_logs"
 AUDIT_CSV = os.path.join(LOG_DIR, "signals_audit.csv")
+PAPER_TRADES_CSV = os.path.join(LOG_DIR, "paper_trades.csv")
 JOURNAL_CSV = os.path.join(LOG_DIR, "trades_journal.csv")
 STATE_JSON = os.path.join(LOG_DIR, "paper_state.json")
+REGIME_JSON = os.path.join(LOG_DIR, "market_regime.json")
 CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_scores.json")
 MANUAL_NOTES_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
 WATCHLIST_JSON = os.path.join(LOG_DIR, "active_watchlist.json")
@@ -44,10 +46,6 @@ def to_float(val, default=None):
 
 
 def to_us_session_date(ts_str: str, fallback_date: str = "") -> str:
-    """
-    KST 타임스탬프를 미국장 개장일(US Session Date)로 정규화.
-    예: 2026-12-01 01:40:00 KST -> 2026-11-30 미장 세션에 귀속
-    """
     s = (ts_str or "").strip()
     if len(s) >= 16:
         try:
@@ -57,6 +55,8 @@ def to_us_session_date(ts_str: str, fallback_date: str = "") -> str:
             return dt.date().strftime("%Y-%m-%d")
         except ValueError:
             pass
+    if len(s) >= 10:
+        return s[:10]
     return (fallback_date or "").strip()
 
 
@@ -65,6 +65,106 @@ def read_csv_rows(path: str) -> list:
         return []
     with open(path, "r", encoding="utf-8-sig", newline="") as f:
         return list(csv.DictReader(f))
+
+
+def load_all_trades() -> list:
+    """paper_trades.csv(실전/모의 엔진 원장)와 trades_journal.csv(구형 원장) 통합 로드"""
+    rows = []
+    if os.path.exists(PAPER_TRADES_CSV):
+        for r in read_csv_rows(PAPER_TRADES_CSV):
+            et_ts = (r.get("et_time") or "").strip()
+            kst_ts = (r.get("kst_time") or "").strip()
+            sess = et_ts[:10] if len(et_ts) >= 10 else to_us_session_date(kst_ts)
+            rows.append({
+                "_session": sess,
+                "timestamp_kst": kst_ts,
+                "action": str(r.get("action", "")).upper().strip(),
+                "ticker": str(r.get("ticker", "")).upper().strip(),
+                "engine": "Engine_A_Breakout",
+                "shares": r.get("shares", ""),
+                "exec_price": r.get("fill_price_usd", ""),
+                "amount_usd": r.get("amount_usd", ""),
+                "net_pnl_usd": r.get("pnl_usd", ""),
+                "net_pnl_pct": r.get("pnl_pct", ""),
+                "hold_days": r.get("hold_days", "-"),
+                "pivot_slippage_pct": "",
+                "note": (r.get("reason") or "").strip(),
+            })
+
+    if not rows and os.path.exists(JOURNAL_CSV):
+        for r in read_csv_rows(JOURNAL_CSV):
+            sess = to_us_session_date(r.get("timestamp_kst", ""), r.get("date_kst", ""))
+            item = dict(r)
+            item["_session"] = sess
+            item["action"] = str(r.get("action", "")).upper().strip()
+            item["ticker"] = str(r.get("ticker", "")).upper().strip()
+            rows.append(item)
+    return rows
+
+
+def detect_v41_regime_info(state_regime: str, day_audits: list) -> dict:
+    """SPY 지표 및 market_regime.json 기반으로 V4.1-SEPA 레짐과 차등 슬롯($) 산출"""
+    raw_reg = (state_regime or "BEAR").upper()
+    if os.path.exists(REGIME_JSON):
+        try:
+            with open(REGIME_JSON, "r", encoding="utf-8-sig") as f:
+                rj = json.load(f)
+            if isinstance(rj, dict) and rj.get("regime"):
+                raw_reg = str(rj["regime"]).upper()
+        except Exception:
+            pass
+
+    spy_rows = [r for r in day_audits if to_float(r.get("spy_close")) is not None]
+    last_spy = spy_rows[-1] if spy_rows else {}
+    sc = to_float(last_spy.get("spy_close"))
+    s20 = to_float(last_spy.get("spy_sma20"))
+    s50 = to_float(last_spy.get("spy_sma50"))
+    slp = to_float(last_spy.get("spy_sma20_slope3d"), 0.0)
+
+    if sc is not None and s20 is not None and s20 > 0:
+        if sc < s20 or (s50 is not None and s50 > 0 and sc < s50 and slp < 0):
+            reg_code = "BEAR"
+        elif s50 is not None and s50 > 0 and sc > s20 and s20 > s50:
+            reg_code = "STRONG_BULL"
+        else:
+            reg_code = "NORMAL_BULL"
+    else:
+        if raw_reg in ("STRONG_BULL", "BULL"):
+            reg_code = "STRONG_BULL"
+        elif raw_reg in ("NORMAL_BULL", "CAUTION"):
+            reg_code = "NORMAL_BULL"
+        else:
+            reg_code = "BEAR"
+
+    if reg_code == "STRONG_BULL":
+        return {
+            "code": "STRONG_BULL",
+            "title": "강세장 정배열 (SPY > 20MA > 50MA)",
+            "t1_pct": 15.0,
+            "t2_pct": 7.5,
+            "t1_usd": 202.50,
+            "t2_usd": 101.25,
+            "active_desc": "TIER_1 15.0%($202.50) / TIER_2 7.5%($101.25) 정상 가동",
+        }
+    if reg_code == "NORMAL_BULL":
+        return {
+            "code": "NORMAL_BULL",
+            "title": "일반 상승장 (SPY >= 20MA)",
+            "t1_pct": 8.0,
+            "t2_pct": 4.0,
+            "t1_usd": 108.00,
+            "t2_usd": 54.00,
+            "active_desc": "TIER_1 8.0%($108.00) / TIER_2 4.0%($54.00) 축소 가동",
+        }
+    return {
+        "code": "BEAR",
+        "title": "하락·약세장 (SPY < 20MA -> 100% SGOV 방어)",
+        "t1_pct": 8.0,
+        "t2_pct": 4.0,
+        "t1_usd": 108.00,
+        "t2_usd": 54.00,
+        "active_desc": "신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $108.00 / TIER_2 $54.00)",
+    }
 
 
 def load_account_state() -> dict:
@@ -90,34 +190,50 @@ def load_account_state() -> dict:
         return {"cash": INITIAL_CAPITAL, "regime": "BEAR", "positions": {}}
 
 
-def load_catalyst_and_watchlist() -> tuple[dict, dict, int]:
+def load_catalyst_and_watchlist() -> tuple[dict, dict, dict, int]:
     """
-    catalyst_notes.json(등록 호재)과 active_watchlist.json(전체 후보 메타) 로드.
-    반환: (notes_dict, wl_meta_by_ticker, total_watchlist_count)
+    catalyst_scores.json 및 active_watchlist.json 로드.
+    반환: (tier1_dict, tier2_dict, wl_meta_by_ticker, total_watchlist_count)
     """
-    notes = {}
+    t1_notes = {}
+    t2_notes = {}
     if os.path.exists(CATALYST_JSON):
         try:
             with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
                 raw = json.load(f)
             scores_map = raw.get("scores", {}) if isinstance(raw, dict) else {}
             for k, v in scores_map.items():
-                if isinstance(v, dict) and v.get("tier") == "TIER_1":
-                    arch = v.get("minervini_archetype") or v.get("event_tag", "")
-                    head = v.get("headline", "")
-                    notes[str(k).upper()] = {
-                        "catalyst": f"[{v.get('score', 0):.0f}점 | {arch}] {head}"
-                    }
+                if not isinstance(v, dict):
+                    continue
+                tkr = str(k).upper().strip()
+                tier = str(v.get("tier", "")).upper()
+                arch = v.get("minervini_archetype") or v.get("event_tag", "")
+                head = v.get("headline", "")
+                desc = f"[{v.get('score', 0):.0f}점 | {arch}] {head}"
+                if tier == "TIER_1":
+                    t1_notes[tkr] = {"catalyst": desc, "score": float(v.get("score", 0) or 0)}
+                elif tier == "TIER_2":
+                    t2_notes[tkr] = {"catalyst": desc, "score": float(v.get("score", 0) or 0)}
         except Exception:
-            notes = {}
-    if not notes and os.path.exists(MANUAL_NOTES_JSON):
+            t1_notes, t2_notes = {}, {}
+
+    if os.path.exists(MANUAL_NOTES_JSON):
         try:
             with open(MANUAL_NOTES_JSON, "r", encoding="utf-8-sig") as f:
                 raw = json.load(f)
             if isinstance(raw, dict):
-                notes = {str(k).upper(): v for k, v in raw.items() if isinstance(v, dict)}
+                for k, v in raw.items():
+                    if not isinstance(v, dict):
+                        continue
+                    tkr = str(k).upper().strip()
+                    if v.get("ban"):
+                        t1_notes.pop(tkr, None)
+                        t2_notes.pop(tkr, None)
+                    elif v.get("catalyst"):
+                        t2_notes.pop(tkr, None)
+                        t1_notes[tkr] = {"catalyst": f"[수동TIER_1] {v.get('catalyst')}", "score": 100.0}
         except Exception:
-            notes = {}
+            pass
 
     wl_meta = {}
     total_wl = 0
@@ -152,24 +268,22 @@ def load_catalyst_and_watchlist() -> tuple[dict, dict, int]:
             wl_meta = {}
             total_wl = 0
 
-    return notes, wl_meta, total_wl
+    return t1_notes, t2_notes, wl_meta, total_wl
 
 
 def build_report(target_session: str = "") -> tuple[str, str]:
     audit_rows = read_csv_rows(AUDIT_CSV)
-    journal_rows = read_csv_rows(JOURNAL_CSV)
+    trade_rows = load_all_trades()
     state = load_account_state()
-    cat_notes, wl_meta, total_wl = load_catalyst_and_watchlist()
+    t1_notes, t2_notes, wl_meta, total_wl = load_catalyst_and_watchlist()
 
     for r in audit_rows:
-        r["_session"] = to_us_session_date(r.get("timestamp_kst", ""), r.get("date_kst", ""))
-    for r in journal_rows:
         r["_session"] = to_us_session_date(r.get("timestamp_kst", ""), r.get("date_kst", ""))
 
     if not target_session:
         all_sessions = sorted(
             {r["_session"] for r in audit_rows if r["_session"]}
-            | {r["_session"] for r in journal_rows if r["_session"]}
+            | {r["_session"] for r in trade_rows if r["_session"]}
         )
         if all_sessions:
             target_session = all_sessions[-1]
@@ -182,12 +296,13 @@ def build_report(target_session: str = "") -> tuple[str, str]:
             )
 
     day_audits = [r for r in audit_rows if r["_session"] == target_session]
-    day_trades = [r for r in journal_rows if r["_session"] == target_session]
+    day_trades = [r for r in trade_rows if r["_session"] == target_session]
+    reg_info = detect_v41_regime_info(state["regime"], day_audits)
 
     lines = []
-    sep = "=" * 76
+    sep = "=" * 84
     lines.append(sep)
-    lines.append(f" [Minervini V3.4 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
+    lines.append(f" [Minervini V4.1-SEPA 일일 장 마감 & 누적 성과 리포트]  세션 기준일: {target_session} (US)")
     lines.append(f" 생성 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')}")
     lines.append(sep)
 
@@ -201,36 +316,52 @@ def build_report(target_session: str = "") -> tuple[str, str]:
     )
     est_total = cash + invested
     cash_pct = (cash / est_total * 100.0) if est_total > 0 else 100.0
-    lines.append("\n[1] 계좌 및 자산 배분 현황 (paper_state.json)")
+    lines.append("\n[1] 계좌 및 V4.1-SEPA 레짐별 슬롯 배분 현황 (paper_state.json)")
     lines.append(
         f" - 현금(SGOV 대기): ${cash:,.2f} ({cash_pct:.1f}%) | 평가투자금: ${invested:,.2f} | 추정총액: ${est_total:,.2f}"
     )
-    lines.append(f" - 현재 레짐: {state['regime']} | 보유 종목 수: {len(pos_map)}개")
+    lines.append(f" - V4.1-SEPA 레짐 : {reg_info['title']} | 보유 종목 수: {len(pos_map)}개")
+    lines.append(f" - 레짐 배정 슬롯  : {reg_info['active_desc']}")
+    lines.append(" - SEPA 익절 규칙  : 초기손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 50%익절 | 8주룰(+15%/10일->40일) | 클라이맥스(+20%+) | 20MA트레일링")
     if pos_map:
         for tkr, p in pos_map.items():
             sh = float(p.get("shares", p.get("qty", 0)) or 0.0)
             avg = float(p.get("avg_price", p.get("entry_price", 0)) or 0.0)
+            stp = float(p.get("stop_price", avg * 0.945) or (avg * 0.945))
+            flags = []
+            if p.get("be_armed") or stp >= avg * 1.002:
+                flags.append("1R본절잠금ON")
+            if p.get("partial_sold"):
+                flags.append("2R절반익절완료")
+            if p.get("eight_week_hold"):
+                flags.append("8주보유룰ON(40일)")
+            flag_txt = f" [{' · '.join(flags)}]" if flags else ""
             lines.append(
-                f"   * {tkr}: {sh:.4f}주 @ 평단 ${avg:.2f} | 순본절가(+0.3%): ${avg * 1.003:.2f} | 1차익절(+5.5%): ${avg * 1.055:.2f}"
+                f"   * {tkr}: {sh:.4f}주 @ 평단 ${avg:.2f} | 현재손절 ${stp:.2f} | "
+                f"1R본절기준 ${avg * 1.055:.2f} | 2R익절가 ${avg * 1.110:.2f} | 8주룰기준 ${avg * 1.150:.2f}{flag_txt}"
             )
 
-    # [2] V3.1 호재(Catalyst) 압축 감시 현황
-    lines.append("\n[2] 미너비니 DNA 벤치마크 압축 감시 현황 (V3.4 TIER_1 자동 선별)")
-    reg_count = len(cat_notes)
+    # [2] V4.1-SEPA 차등 촉매 감시 현황 (TIER_1 + TIER_2 vs NOISE/피인수 차단)
+    lines.append("\n[2] 미너비니 DNA 차등 촉매 감시 현황 (V4.1-SEPA TIER_1 + TIER_2)")
+    t1_cnt = len(t1_notes)
+    t2_cnt = len(t2_notes)
     if total_wl > 0:
-        matched_in_wl = sum(1 for t in cat_notes if t in wl_meta)
+        matched_in_wl = sum(1 for t in (set(t1_notes) | set(t2_notes)) if t in wl_meta)
         excluded_cnt = max(0, total_wl - matched_in_wl)
         lines.append(
-            f" - 감시 압축률: 전체 후보 {total_wl}종목 중 호재 등록 {reg_count}종목 집중 감시 (일반 기술적 돌파 {excluded_cnt}종목 제외)"
+            f" - 감시 압축률: 전체 후보 {total_wl}종목 -> TIER_1(${reg_info['t1_usd']:.2f}) {t1_cnt}종목 + "
+            f"TIER_2(${reg_info['t2_usd']:.2f}) {t2_cnt}종목 (NOISE·피인수 {excluded_cnt}종목 차단)"
         )
     else:
-        lines.append(f" - 현재 호재 등록 감시 종목: {reg_count}종목")
+        lines.append(
+            f" - 현재 감시 종목: TIER_1(${reg_info['t1_usd']:.2f}) {t1_cnt}종목 + TIER_2(${reg_info['t2_usd']:.2f}) {t2_cnt}종목"
+        )
 
-    if not cat_notes:
-        lines.append(" - 등록된 호재 종목 없음 (실시간 일반 돌파 알림 100% 차단 상태)")
+    if not t1_notes and not t2_notes:
+        lines.append(" - 승인된 촉매 종목 없음 (NOISE·피인수 100% 차단 상태)")
     else:
-        for tkr in sorted(cat_notes.keys()):
-            reason = cat_notes[tkr].get("catalyst", "")
+        for tkr in sorted(t1_notes.keys()):
+            reason = t1_notes[tkr].get("catalyst", "")
             meta = wl_meta.get(tkr, {})
             piv = to_float(meta.get("pivot_price"))
             rs = to_float(meta.get("rs_score"))
@@ -239,9 +370,15 @@ def build_report(target_session: str = "") -> tuple[str, str]:
                 meta_txt = f" [피벗 ${piv:.2f} / 추격상한 ${piv * 1.025:.2f} | RS {rs:.1f}]"
             elif piv is not None:
                 meta_txt = f" [피벗 ${piv:.2f} / 추격상한 ${piv * 1.025:.2f}]"
-            lines.append(f"   * {tkr:<5}{meta_txt} -> {reason}")
+            lines.append(f"   * [TIER_1 | ${reg_info['t1_usd']:>6.2f}] {tkr:<5}{meta_txt} -> {reason}")
+        for tkr in sorted(t2_notes.keys()):
+            reason = t2_notes[tkr].get("catalyst", "")
+            meta = wl_meta.get(tkr, {})
+            piv = to_float(meta.get("pivot_price"))
+            meta_txt = f" [피벗 ${piv:.2f}]" if piv is not None else ""
+            lines.append(f"   * [TIER_2 | ${reg_info['t2_usd']:>6.2f}] {tkr:<5}{meta_txt} -> {reason}")
 
-    # [3] 당일 시황 게이트 및 포착·차단 신호 요약 (V3.0 / V3.2)
+    # [3] 당일 시황 게이트 및 포착·차단 신호 요약
     lines.append(f"\n[3] 당일 시황 게이트 및 포착·차단 신호 상세 요약 ({target_session})")
     if not day_audits:
         lines.append(" - 해당 세션에 기록된 signals_audit.csv 로그가 없습니다.")
@@ -272,11 +409,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         ]
         eng_b_rows = [r for r in day_audits if r.get("signal_type") == "ENGINE_B_SPLG_RSI2"]
 
-        # V3.2 & 레짐 차단 세부 분류
-        chase_blocks = []
-        rvol_blocks = []
-        bear_blocks = []
-        other_blocks = []
+        chase_blocks, rvol_blocks, bear_blocks, other_blocks = [], [], [], []
         for r in blocked_rows:
             st = str(r.get("audit_status", "") or "").upper()
             gt = str(r.get("gate_tag", "") or "").upper()
@@ -308,18 +441,17 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         if warn15_tkrs:
             lines.append(f"   * [장초반 15분 관찰 티커]: {', '.join(warn15_tkrs)}")
 
-        # 차단 사유별 상세 분해 (V3.0 레짐 vs V3.2 거래량 미달 vs V3.2 추격 금지)
         lines.append(" - [차단 사유별 상세 분해]")
         lines.append(
             f"   * 지수 약세 게이트 차단 (BLOCK_BEAR)        : {len(bear_blocks)}건"
             + (f" ({', '.join(_tkrs(bear_blocks))})" if bear_blocks else "")
         )
         lines.append(
-            f"   * V3.2 추격 금지 차단 (+2.5% 상한 초과)    : {len(chase_blocks)}건"
+            f"   * 추격 금지 차단 (+2.5% 상한 초과)          : {len(chase_blocks)}건"
             + (f" ({', '.join(_tkrs(chase_blocks))})" if chase_blocks else "")
         )
         lines.append(
-            f"   * V3.2 거래량 미달 차단 (환산 RVOL < +40%) : {len(rvol_blocks)}건"
+            f"   * 거래량 미달 차단 (환산 RVOL < +40%)       : {len(rvol_blocks)}건"
             + (f" ({', '.join(_tkrs(rvol_blocks))})" if rvol_blocks else "")
         )
         if other_blocks:
@@ -332,7 +464,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
             + (" -> 과매도 반등 진입 조건 충족!" if eng_b_rows else " (대기)")
         )
 
-    # [4] 당일 체결 내역 (trades_journal.csv - Session)
+    # [4] 당일 체결 내역 (paper_trades.csv / trades_journal.csv)
     lines.append(f"\n[4] 당일 매수·매도 체결 내역 ({target_session})")
     if not day_trades:
         lines.append(" - 당일 체결 기록 없음 (관망 또는 기존 포지션 유지)")
@@ -340,36 +472,31 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         for t in day_trades:
             act = t.get("action", "")
             tkr = t.get("ticker", "")
-            eng = t.get("engine", "")
             sh = t.get("shares", "")
             px = t.get("exec_price", "")
+            amt = t.get("amount_usd", "")
+            reason_note = t.get("note", "")
             if act == "BUY":
-                slip = t.get("pivot_slippage_pct", "")
-                slip_txt = f" | 피벗슬리피지 {slip}%" if slip else ""
-                lines.append(f" - [BUY]  {tkr} ({eng}) {sh}주 @ ${px}{slip_txt} | {t.get('note', '')}")
+                amt_txt = f" (${amt})" if amt else ""
+                lines.append(f" - [BUY]  {tkr} {sh}주 @ ${px}{amt_txt} | 사유: {reason_note}")
             else:
                 npct = t.get("net_pnl_pct", "")
                 nusd = t.get("net_pnl_usd", "")
-                hdays = t.get("hold_days", "0")
                 lines.append(
-                    f" - [SELL] {tkr} ({eng}) {sh}주 @ ${px} | 순수익 {npct}% (${nusd}, 보유 {hdays}일) | {t.get('note', '')}"
+                    f" - [SELL] {tkr} {sh}주 @ ${px} | 순수익 {npct}% (${nusd}) | 청산사유: {reason_note}"
                 )
 
-    # [5] 누적 성과 통계 (trades_journal.csv - All Time)
-    lines.append("\n[5] 누적 실전·모의투자 성과 통계 (trades_journal.csv 전체)")
-    buys = [r for r in journal_rows if str(r.get("action", "")).upper() == "BUY"]
-    sells = [r for r in journal_rows if str(r.get("action", "")).upper() == "SELL"]
-
-    slips = [to_float(r.get("pivot_slippage_pct")) for r in buys if to_float(r.get("pivot_slippage_pct")) is not None]
-    avg_slip_txt = f"{sum(slips)/len(slips):+.2f}% (표본 {len(slips)}건)" if slips else "데이터 축적 대기"
+    # [5] 누적 실전·모의투자 성과 & V4.1-SEPA 청산 사유별 통계
+    lines.append("\n[5] 누적 실전·모의투자 성과 & V4.1-SEPA 청산 사유별 통계")
+    buys = [r for r in trade_rows if r.get("action") == "BUY"]
+    sells = [r for r in trade_rows if r.get("action") == "SELL"]
 
     if not sells:
-        lines.append(f" - 누적 매수: {len(buys)}건 | 누적 청산(SELL): 0건 (첫 청산 완료 시 승률·손익 자동 산출)")
-        lines.append(f" - 평균 진입 피벗 슬리피지: {avg_slip_txt}")
+        lines.append(f" - 누적 매수: {len(buys)}건 | 누적 청산(SELL): 0건 (첫 청산 완료 시 SEPA 청산 사유별 승률·손익 자동 산출)")
+        lines.append(" - 대기 중인 SEPA 청산 분류: [2R익절(+11%)] · [8주룰(40일)] · [클라이맥스(급등/반전)] · [20MA이탈] · [본절잠금(+0.3%)] · [손절(-5.5%)]")
     else:
         pnl_usds = [to_float(r.get("net_pnl_usd"), 0.0) for r in sells]
         pnl_pcts = [to_float(r.get("net_pnl_pct"), 0.0) for r in sells]
-        holds = [to_float(r.get("hold_days"), 0.0) for r in sells]
 
         wins = [x for x in pnl_usds if x > 0]
         losses = [x for x in pnl_usds if x <= 0]
@@ -377,7 +504,6 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         tot_net_usd = sum(pnl_usds)
         cum_ret_pct = (tot_net_usd / INITIAL_CAPITAL) * 100.0
         avg_net_pct = sum(pnl_pcts) / len(pnl_pcts)
-        avg_hold = sum(holds) / len(holds)
 
         gross_win = sum(wins)
         gross_loss = abs(sum(losses))
@@ -389,21 +515,37 @@ def build_report(target_session: str = "") -> tuple[str, str]:
         lines.append(
             f" - 누적 순손익: ${tot_net_usd:+.2f} (초기시드 대비 {cum_ret_pct:+.2f}%) | 건당 평균 순수익률: {avg_net_pct:+.2f}%"
         )
-        lines.append(f" - 평균 보유일수: {avg_hold:.1f}일 | 평균 진입 피벗 슬리피지: {avg_slip_txt}")
 
-        by_eng = defaultdict(list)
+        # V4.1-SEPA 핵심 메커니즘 발동 빈도 집계
+        cnt_2r = sum(1 for r in sells if "2R익절" in r.get("note", ""))
+        cnt_8w = sum(1 for r in sells if "8주룰" in r.get("note", ""))
+        cnt_climax = sum(1 for r in sells if "클라이맥스" in r.get("note", ""))
+        cnt_20ma = sum(1 for r in sells if "20MA이탈" in r.get("note", ""))
+        cnt_be = sum(1 for r in sells if "본절잠금" in r.get("note", "") or "TRAILING_STOP_WIN" in r.get("note", ""))
+        cnt_sl = sum(1 for r in sells if "손절" in r.get("note", "") or "HARD_STOP_LOSS" in r.get("note", ""))
+
+        lines.append(
+            f" - [V4.1-SEPA 메커니즘 발동 분포] 2R절반익절: {cnt_2r}건 | 8주보유룰: {cnt_8w}건 | "
+            f"클라이맥스: {cnt_climax}건 | 20MA이탈: {cnt_20ma}건 | 본절잠금: {cnt_be}건 | 초기손절: {cnt_sl}건"
+        )
+
+        by_reason = defaultdict(list)
         for r in sells:
-            by_eng[r.get("engine") or "UNKNOWN"].append(r)
-        lines.append(" - [엔진별 누적 손익 분해]")
-        for eng_name in ("Engine_A_Breakout", "Engine_B_SPLG", "Engine_C_SGOV"):
-            erows = by_eng.get(eng_name, [])
-            if not erows:
-                lines.append(f"   * {eng_name:<18}: 0건")
-                continue
-            e_usds = [to_float(x.get("net_pnl_usd"), 0.0) for x in erows]
-            e_wins = sum(1 for v in e_usds if v > 0)
+            by_reason[r.get("note") or "기타청산"].append(r)
+
+        lines.append(" - [청산 사유별 상세 손익 분해]")
+        sorted_reasons = sorted(
+            by_reason.items(),
+            key=lambda kv: sum(to_float(x.get("net_pnl_usd"), 0.0) for x in kv[1]),
+            reverse=True,
+        )
+        for r_name, r_rows in sorted_reasons:
+            r_usds = [to_float(x.get("net_pnl_usd"), 0.0) for x in r_rows]
+            r_pcts = [to_float(x.get("net_pnl_pct"), 0.0) for x in r_rows]
+            r_wins = sum(1 for v in r_usds if v > 0)
             lines.append(
-                f"   * {eng_name:<18}: {len(erows)}건 | 승률 {e_wins/len(erows)*100:.1f}% | 순손익 ${sum(e_usds):+.2f}"
+                f"   * {r_name:<28}: {len(r_rows):>2}건 | 승률 {r_wins/len(r_rows)*100:5.1f}% | "
+                f"평균 {sum(r_pcts)/len(r_pcts):+6.2f}% | 누적손익 ${sum(r_usds):+7.2f}"
             )
 
     lines.append(sep)
@@ -411,7 +553,7 @@ def build_report(target_session: str = "") -> tuple[str, str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Minervini V3.2 일일 장 마감 & 누적 성과 리포트")
+    parser = argparse.ArgumentParser(description="Minervini V4.1-SEPA 일일 장 마감 & 누적 성과 리포트")
     parser.add_argument("--date", type=str, default="", help="조회할 미국장 세션 날짜 (YYYY-MM-DD, 기본값: 최신 세션)")
     parser.add_argument("--save", action="store_true", help="paper_logs/reviews/review_YYYY-MM-DD.txt 파일로 저장")
     args = parser.parse_args()

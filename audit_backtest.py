@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.2 사후 성과 검증기 (audit_backtest.py)
+Minervini V4.1-SEPA 사후 성과 검증기 (audit_backtest.py)
 - signals_audit.csv 의 ENGINE_A_BREAKOUT 신호를 기준으로
-  [호재 등록군(catalyst_notes.json)] vs [일반 돌파 제외군]의
-  신호 포착가 대비 1거래일 후(1D), 5거래일 후(5D) 실제 수익률을 비교합니다.
+  [TIER_1 핵심촉매군(100% 슬롯)] vs [TIER_2 보조촉매군(50% 슬롯)] vs [NOISE·피인수 차단군]의
+  신호 포착가 대비 1거래일 후(1D), 5거래일 후(5D) 실제 수익률 및 레짐 슬롯 기대손익($)을 비교합니다.
 """
 
 import argparse
@@ -12,7 +12,6 @@ import csv
 import json
 import os
 import sys
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -28,7 +27,9 @@ KST = timezone(timedelta(hours=9))
 LOG_DIR = "paper_logs"
 AUDIT_CSV = os.path.join(LOG_DIR, "signals_audit.csv")
 CATALYST_JSON = os.path.join(LOG_DIR, "catalyst_scores.json")
+MANUAL_NOTES_JSON = os.path.join(LOG_DIR, "catalyst_notes.json")
 WATCHLIST_JSON = os.path.join(LOG_DIR, "active_watchlist.json")
+REGIME_JSON = os.path.join(LOG_DIR, "market_regime.json")
 STOP_LOSS_PCT = -5.5
 
 
@@ -57,28 +58,50 @@ def to_us_session_date(ts_str: str, fallback_date: str = "") -> str:
     return (fallback_date or "").strip()
 
 
-def load_catalyst_tickers() -> dict:
-    if not os.path.exists(CATALYST_JSON):
-        return {}
-    try:
-        with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-        scores_map = data.get("scores", {}) if isinstance(data, dict) else {}
-        out = {}
-        for k, v in scores_map.items():
-            if isinstance(v, dict) and v.get("tier") == "TIER_1":
+def load_tiered_catalysts() -> tuple[dict, dict]:
+    """catalyst_scores.json 및 수동 오버라이드에서 TIER_1과 TIER_2 매핑 로드"""
+    t1_map = {}
+    t2_map = {}
+    if os.path.exists(CATALYST_JSON):
+        try:
+            with open(CATALYST_JSON, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            scores_map = data.get("scores", {}) if isinstance(data, dict) else {}
+            for k, v in scores_map.items():
+                if not isinstance(v, dict):
+                    continue
+                tkr = str(k).upper().strip()
+                tier = str(v.get("tier", "")).upper()
                 arch = v.get("minervini_archetype") or v.get("event_tag", "")
-                out[str(k).upper().strip()] = {
-                    "catalyst": f"[{v.get('score', 0):.0f}점 | {arch}] {v.get('headline', '')}"
-                }
-        return out
-    except Exception:
-        pass
-    return {}
+                desc = f"[{v.get('score', 0):.0f}점 | {arch}] {v.get('headline', '')}"
+                if tier == "TIER_1":
+                    t1_map[tkr] = {"catalyst": desc}
+                elif tier == "TIER_2":
+                    t2_map[tkr] = {"catalyst": desc}
+        except Exception:
+            pass
+
+    if os.path.exists(MANUAL_NOTES_JSON):
+        try:
+            with open(MANUAL_NOTES_JSON, "r", encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not isinstance(v, dict):
+                        continue
+                    tkr = str(k).upper().strip()
+                    if v.get("ban"):
+                        t1_map.pop(tkr, None)
+                        t2_map.pop(tkr, None)
+                    elif v.get("catalyst"):
+                        t2_map.pop(tkr, None)
+                        t1_map[tkr] = {"catalyst": f"[수동TIER_1] {v.get('catalyst')}"}
+        except Exception:
+            pass
+    return t1_map, t2_map
 
 
 def load_watchlist_pivots() -> dict:
-    """active_watchlist.json에서 티커별 실제 pivot_price 매핑 로드"""
     if not os.path.exists(WATCHLIST_JSON):
         return {}
     try:
@@ -103,17 +126,52 @@ def load_watchlist_pivots() -> dict:
         return {}
 
 
-def load_dedup_breakout_signals(target_session: str = "") -> list:
-    """
-    signals_audit.csv에서 ENGINE_A_BREAKOUT 신호를 로드하고,
-    동일 (티커, 미국장 세션일) 기준 최초 포착 1건으로 중복 제거합니다.
-    """
-    if not os.path.exists(AUDIT_CSV):
-        return []
+def detect_audit_regime(raw_rows: list) -> dict:
+    sc = s20 = s50 = None
+    slp = 0.0
+    for r in reversed(raw_rows):
+        if to_float(r.get("spy_close")) is not None:
+            sc = to_float(r.get("spy_close"))
+            s20 = to_float(r.get("spy_sma20"))
+            s50 = to_float(r.get("spy_sma50"))
+            slp = to_float(r.get("spy_sma20_slope3d"), 0.0)
+            break
 
+    if sc is not None and s20 is not None and s20 > 0:
+        if sc < s20 or (s50 is not None and s50 > 0 and sc < s50 and slp < 0):
+            code = "BEAR"
+        elif s50 is not None and s50 > 0 and sc > s20 and s20 > s50:
+            code = "STRONG_BULL"
+        else:
+            code = "NORMAL_BULL"
+    else:
+        code = "BEAR"
+        if os.path.exists(REGIME_JSON):
+            try:
+                with open(REGIME_JSON, "r", encoding="utf-8-sig") as f:
+                    rj = json.load(f)
+                rc = str(rj.get("regime", "BEAR")).upper()
+                code = "STRONG_BULL" if rc in ("STRONG_BULL", "BULL") else ("NORMAL_BULL" if rc in ("NORMAL_BULL", "CAUTION") else "BEAR")
+            except Exception:
+                pass
+
+    if code == "STRONG_BULL":
+        return {"code": "STRONG_BULL", "label": "강세장 정배열 (TIER_1 $202.50 / TIER_2 $101.25)", "t1_slot": 202.50, "t2_slot": 101.25}
+    if code == "NORMAL_BULL":
+        return {"code": "NORMAL_BULL", "label": "일반 상승장 (TIER_1 $108.00 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
+    return {"code": "BEAR", "label": "하락·약세장 (신규매수 차단 100% SGOV | 가상슬롯 TIER_1 $108.00 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
+
+
+def load_dedup_breakout_signals(target_session: str = "") -> tuple[list, list]:
+    if not os.path.exists(AUDIT_CSV):
+        return [], []
+
+    all_rows = []
     seen = {}
+    wl_pivots = load_watchlist_pivots()
     with open(AUDIT_CSV, "r", encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
+            all_rows.append(row)
             if str(row.get("signal_type", "")).strip() != "ENGINE_A_BREAKOUT":
                 continue
             tkr = str(row.get("ticker", "")).upper().strip()
@@ -127,10 +185,8 @@ def load_dedup_breakout_signals(target_session: str = "") -> list:
 
             key = (tkr, sess)
             if key not in seen:
-                wl_pivots = load_watchlist_pivots()
                 px = to_float(row.get("price"))
                 piv = to_float(row.get("pivot")) or wl_pivots.get(tkr)
-                # 과거 로그에 8% 슬롯 투자금액($107.98~$108.00)이 주가로 잘못 기록된 경우 실제 피벗가로 보정
                 if px and (107.90 <= px <= 108.05) and piv:
                     px = piv
                 rvol = to_float(row.get("rvol"))
@@ -143,7 +199,7 @@ def load_dedup_breakout_signals(target_session: str = "") -> list:
                     "rvol": rvol,
                     "audit_status": row.get("audit_status", ""),
                 }
-    return sorted(seen.values(), key=lambda x: (x["session_date"], x["ticker"]))
+    return sorted(seen.values(), key=lambda x: (x["session_date"], x["ticker"])), all_rows
 
 
 def fetch_forward_metrics(signals: list) -> list:
@@ -232,11 +288,10 @@ def fetch_forward_metrics(signals: list) -> list:
     return enriched
 
 
-def summarize_group(rows: list) -> dict:
+def summarize_group(rows: list, slot_usd: float) -> dict:
     live_vals = [r["live_ret_pct"] for r in rows if r["live_ret_pct"] is not None]
     r1_vals = [r["ret_1d_pct"] for r in rows if r["ret_1d_pct"] is not None]
     r5_vals = [r["ret_5d_pct"] for r in rows if r["ret_5d_pct"] is not None]
-    max5_vals = [r["max_5d_pct"] for r in rows if r["max_5d_pct"] is not None]
     stop_vals = [r["stop_hit_5d"] for r in rows if r["stop_hit_5d"] is not None]
 
     def _avg(arr):
@@ -248,6 +303,12 @@ def summarize_group(rows: list) -> dict:
         w = sum(1 for v in arr if v > 0)
         return f"{w}/{len(arr)} ({w/len(arr)*100:.0f}%)"
 
+    def _usd_sum(arr):
+        if not arr or slot_usd <= 0:
+            return "$0.00"
+        tot = sum(slot_usd * (v / 100.0) for v in arr)
+        return f"${tot:+.2f}"
+
     stop_txt = "-"
     if stop_vals:
         hits = sum(1 for v in stop_vals if v)
@@ -258,77 +319,97 @@ def summarize_group(rows: list) -> dict:
         "live_avg": _avg(live_vals),
         "r1_avg": _avg(r1_vals),
         "r1_win": _win(r1_vals),
+        "r1_usd": _usd_sum(r1_vals),
         "r5_avg": _avg(r5_vals),
         "r5_win": _win(r5_vals),
-        "max5_avg": _avg(max5_vals),
+        "r5_usd": _usd_sum(r5_vals),
         "stop_rate": stop_txt,
     }
 
 
 def build_backtest_report(target_session: str = "") -> tuple[str, list]:
-    cat_notes = load_catalyst_tickers()
+    t1_map, t2_map = load_tiered_catalysts()
     wl_tickers = set(load_watchlist_pivots().keys())
-    raw_signals = load_dedup_breakout_signals(target_session)
+    raw_signals, all_audit_rows = load_dedup_breakout_signals(target_session)
 
     if not raw_signals:
         return "[안내] signals_audit.csv에 분석할 ENGINE_A_BREAKOUT 기록이 없습니다.", []
 
+    reg = detect_audit_regime(all_audit_rows)
     results = fetch_forward_metrics(raw_signals)
     for r in results:
         tkr = r["ticker"]
-        if tkr in cat_notes:
-            r["group"] = "CATALYST"
-            r["catalyst_reason"] = cat_notes[tkr].get("catalyst", "")
+        if tkr in t1_map:
+            r["group"] = "TIER_1"
+            r["slot_usd"] = reg["t1_slot"]
+            r["catalyst_reason"] = t1_map[tkr].get("catalyst", "")
+        elif tkr in t2_map:
+            r["group"] = "TIER_2"
+            r["slot_usd"] = reg["t2_slot"]
+            r["catalyst_reason"] = t2_map[tkr].get("catalyst", "")
         else:
-            r["group"] = "EXCLUDED_GENERAL"
-            r["catalyst_reason"] = "일반 돌파 제외군" if (not wl_tickers or tkr in wl_tickers) else "비등록 일반 돌파"
+            r["group"] = "EXCLUDED_NOISE"
+            r["slot_usd"] = 0.0
+            r["catalyst_reason"] = "NOISE·피인수 차단군" if (not wl_tickers or tkr in wl_tickers) else "비등록 일반 돌파"
 
-    cat_rows = [r for r in results if r["group"] == "CATALYST"]
-    gen_rows = [r for r in results if r["group"] == "EXCLUDED_GENERAL"]
+    t1_rows = [r for r in results if r["group"] == "TIER_1"]
+    t2_rows = [r for r in results if r["group"] == "TIER_2"]
+    ex_rows = [r for r in results if r["group"] == "EXCLUDED_NOISE"]
 
-    cat_sum = summarize_group(cat_rows)
-    gen_sum = summarize_group(gen_rows)
+    t1_sum = summarize_group(t1_rows, reg["t1_slot"])
+    t2_sum = summarize_group(t2_rows, reg["t2_slot"])
+    ex_sum = summarize_group(ex_rows, reg["t1_slot"])
 
-    sep = "=" * 88
+    sep = "=" * 102
     lines = []
     lines.append(sep)
-    lines.append(" [Minervini V3.2 호재 등록군 vs 일반 돌파 제외군 사후 수익률 자동 비교 리포트]")
+    lines.append(" [Minervini V4.1-SEPA 촉매 등급별(TIER_1 / TIER_2 / NOISE차단) 사후 수익률 검증 리포트]")
     lines.append(f" 생성 시각: {datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')} | 표본 세션: {target_session or '전체 누적'}")
+    lines.append(f" 레짐 기준: {reg['label']}")
     lines.append(sep)
 
-    lines.append("\n[1] 그룹별 핵심 성과 비교 요약 (신호 포착가 기준)")
+    lines.append("\n[1] V4.1-SEPA 촉매 등급별 핵심 성과 비교 요약 (신호 포착가 및 배정 슬롯 기준)")
     lines.append(
-        f" {'구분':<22} | {'종목수':>4} | {'당일등락':>10} | {'1D 평균':>10} | {'1D 승률':>10} | {'5D 평균':>10} | {'5D 승률':>10} | {'-5.5%손절':>10}"
+        f" {'구분 (배정슬롯)':<26} | {'종목':>4} | {'당일등락':>10} | {'1D 평균':>10} | {'1D 승률':>10} | {'1D슬롯손익':>10} | {'5D 평균':>10} | {'-5.5%손절':>9}"
     )
-    lines.append("-" * 88)
+    lines.append("-" * 102)
+    t1_label = f"TIER_1 핵심촉매 (${reg['t1_slot']:.2f})"
+    t2_label = f"TIER_2 보조촉매 (${reg['t2_slot']:.2f})"
     lines.append(
-        f" {'호재 등록군(Catalyst)':<20} | {cat_sum['count']:>4}건 | {cat_sum['live_avg']:>10} | "
-        f"{cat_sum['r1_avg']:>10} | {cat_sum['r1_win']:>10} | {cat_sum['r5_avg']:>10} | {cat_sum['r5_win']:>10} | {cat_sum['stop_rate']:>10}"
+        f" {t1_label:<25} | {t1_sum['count']:>3}건 | {t1_sum['live_avg']:>10} | "
+        f"{t1_sum['r1_avg']:>10} | {t1_sum['r1_win']:>10} | {t1_sum['r1_usd']:>10} | {t1_sum['r5_avg']:>10} | {t1_sum['stop_rate']:>9}"
     )
     lines.append(
-        f" {'일반 돌파 제외군':<21} | {gen_sum['count']:>4}건 | {gen_sum['live_avg']:>10} | "
-        f"{gen_sum['r1_avg']:>10} | {gen_sum['r1_win']:>10} | {gen_sum['r5_avg']:>10} | {gen_sum['r5_win']:>10} | {gen_sum['stop_rate']:>10}"
+        f" {t2_label:<25} | {t2_sum['count']:>3}건 | {t2_sum['live_avg']:>10} | "
+        f"{t2_sum['r1_avg']:>10} | {t2_sum['r1_win']:>10} | {t2_sum['r1_usd']:>10} | {t2_sum['r5_avg']:>10} | {t2_sum['stop_rate']:>9}"
+    )
+    lines.append(
+        f" {'NOISE·피인수 차단 ($0.00)':<24} | {ex_sum['count']:>3}건 | {ex_sum['live_avg']:>10} | "
+        f"{ex_sum['r1_avg']:>10} | {ex_sum['r1_win']:>10} | {'(차단방어)':>10} | {ex_sum['r5_avg']:>10} | {ex_sum['stop_rate']:>9}"
     )
 
     def _fmt_pct(v, wait_label="대기"):
         return f"{v:+6.2f}%" if v is not None else f"{wait_label:>7}"
 
-    lines.append("\n[2] 호재 등록군 (Catalyst) 종목별 상세 추적")
-    lines.append(f" {'세션일':<10} | {'티커':<6} | {'기준피벗':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 호재 재료")
-    lines.append("-" * 88)
-    for r in cat_rows:
+    lines.append(f"\n[2] 승인 촉매군 (TIER_1 ${reg['t1_slot']:.2f} / TIER_2 ${reg['t2_slot']:.2f}) 종목별 상세 추적")
+    lines.append(f" {'세션일':<10} | {'등급':<6} | {'티커':<6} | {'기준피벗':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 촉매 재료")
+    lines.append("-" * 102)
+    approved_rows = t1_rows + t2_rows
+    if not approved_rows:
+        lines.append(" - 해당 세션에 포착된 TIER_1 / TIER_2 돌파 종목이 없습니다.")
+    for r in approved_rows:
         px_s = f"${r['signal_price']:.2f}" if r["signal_price"] else "-"
         c0_s = f"${r['t0_close']:.2f}" if r["t0_close"] else "-"
         lines.append(
-            f" {r['session_date']:<10} | {r['ticker']:<6} | {px_s:>8} | {c0_s:>8} | "
+            f" {r['session_date']:<10} | {r['group']:<6} | {r['ticker']:<6} | {px_s:>8} | {c0_s:>8} | "
             f"{_fmt_pct(r['live_ret_pct'], '-'):>7} | {_fmt_pct(r['ret_1d_pct'], 'D+1전'):>7} | "
             f"{_fmt_pct(r['ret_5d_pct'], 'D+5전'):>7} | {r['catalyst_reason']}"
         )
 
-    lines.append("\n[3] 제외된 일반 돌파군 (Non-Catalyst) 종목별 상세 추적")
+    lines.append("\n[3] 차단된 NOISE · 피인수(M&A) 돌파군 종목별 상세 추적")
     lines.append(f" {'세션일':<10} | {'티커':<6} | {'기준피벗':>8} | {'당일종가':>8} | {'당일등락':>7} | {'1D수익':>7} | {'5D수익':>7} | 차단 상태")
-    lines.append("-" * 88)
-    for r in gen_rows:
+    lines.append("-" * 102)
+    for r in ex_rows:
         px_s = f"${r['signal_price']:.2f}" if r["signal_price"] else "-"
         c0_s = f"${r['t0_close']:.2f}" if r["t0_close"] else "-"
         lines.append(
@@ -342,7 +423,7 @@ def build_backtest_report(target_session: str = "") -> tuple[str, list]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="호재 등록군 vs 일반 돌파 제외군 1D/5D 수익률 비교")
+    parser = argparse.ArgumentParser(description="V4.1-SEPA 촉매 등급별 1D/5D 사후 수익률 비교")
     parser.add_argument("--date", type=str, default="", help="특정 미국장 세션일 필터 (YYYY-MM-DD)")
     parser.add_argument("--save", action="store_true", help="리포트(.txt) 및 상세 결과(.csv) 저장")
     args = parser.parse_args()
@@ -360,7 +441,7 @@ def main():
 
         csv_path = os.path.join(LOG_DIR, "audit_backtest_results.csv")
         fieldnames = [
-            "session_date", "group", "ticker", "signal_price", "t0_close",
+            "session_date", "group", "slot_usd", "ticker", "signal_price", "t0_close",
             "live_ret_pct", "ret_1d_pct", "ret_5d_pct", "max_5d_pct", "min_5d_pct",
             "stop_hit_5d", "rvol", "audit_status", "catalyst_reason",
         ]
