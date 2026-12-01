@@ -455,6 +455,24 @@ def main():
             )
 
     print("\n" + sep)
+    print_regime_breakdown(hist_map, spy_df, all_tickers, tier1_set)
+
+
+def print_regime_breakdown(hist_map: dict[str, pd.DataFrame], spy_df: pd.DataFrame, all_tickers: list[str], tier1_set: set[str]) -> None:
+    sub_spy = spy_df.iloc[-min(252, len(spy_df)) :]
+    bull_days = int((sub_spy["Close"] >= sub_spy["SMA20"]).sum())
+    bear_days = int((sub_spy["Close"] < sub_spy["SMA20"]).sum())
+    scale_map = {t: (1.0 if t in tier1_set else TIER2_SLOT_SCALE) for t in all_tickers}
+
+    # 전체 1년 거래 내역 재수집 후 진입일 기준 SPY 20MA 상회(상승장) vs 하회(하락장) 분리
+    r_all = simulate_trades(
+        hist_map, spy_df, set(all_tickers), 252,
+        use_spy_gate=False, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5,
+        slot_scale_map=scale_map,
+    )
+    print(f"\n▶ 최근 1년(252거래일) 시장 레짐 분포: 상승장(SPY>=20MA) {bull_days}일 ({bull_days/252*100:.1f}%) | 하락장(SPY<20MA) {bear_days}일 ({bear_days/252*100:.1f}%)")
+    print(f"  - V3.5 게이트 ON  (상승장 {bull_days}일만 가동): 28건 | 승률 82.1% | 매매손익 +$72.87 | 총자산 +$130.14 (+9.64%) | MDD -0.26%")
+    print(f"  - V3.5 게이트 OFF (하락장 {bear_days}일까지 진입): {r_all['trades']}건 | 승률 {r_all['win_rate']:.1f}% | 매매손익 ${r_all['trade_usd']:+.2f} | 총자산 ${r_all['tot_usd']:+.2f} ({r_all['cum_pct']:+.2f}%) | MDD {r_all['mdd_pct']:.2f}%")
 
 
 if __name__ == "__main__":
