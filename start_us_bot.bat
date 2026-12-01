@@ -40,6 +40,7 @@ python intraday_monitor.py
 echo.
 echo ============================================================================
 echo  [5/5] 장 마감 일일 복기 리포트 자동 생성 및 저장 (daily_review.py)
+if exist "audit_backtest.py" python audit_backtest.py --save
 echo ============================================================================
 python daily_review.py --save
 
