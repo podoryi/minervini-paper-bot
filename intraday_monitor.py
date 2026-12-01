@@ -1,10 +1,105 @@
 
 # === [V3.1 CATALYST-ONLY FILTER & CLI] ===
+V41_SEPA_RULES = {
+    "stop_mult": 0.945,            # 초기 손절 -5.5% (1R)
+    "be_trigger_mult": 1.055,      # 1R(+5.5%) 도달 시 본절 잠금 발동
+    "be_lock_mult": 1.003,         # 본절 잠금 가격 (+0.3%, 왕복 수수료·슬리피지 보전)
+    "t2r_mult": 1.110,             # 2R(+11.0%) 도달 시 50% 강세 분할 익절
+    "eight_week_trig_mult": 1.150, # 진입 후 10거래일 내 +15.0% 급등 시 8주 보유 룰 발동
+    "eight_week_trig_days": 10,
+    "eight_week_min_days": 40,     # 최소 40거래일(8주) 추세 보유
+    "climax_min_gain_pct": 20.0,   # +20% 이상 수익권에서 클라이맥스 매도 감시
+    "trail_ma_days": 20,           # 20MA 종가 이탈 트레일링
+    "max_hold_days": 65,           # 최대 보유 상한 65거래일
+}
+
+
+def v41_evaluate_sepa_exit(
+    pos: dict,
+    cur_price: float,
+    day_high: float,
+    day_low: float,
+    day_open: float,
+    cur_vol: float,
+    avg_vol50: float,
+    sma20: float,
+    prev_close: float,
+    hold_days: int,
+    is_eod: bool = False,
+) -> dict:
+    """
+    마크 미너비니 정통 SEPA 익절 판정기 (V4.1-SEPA):
+      - 반환값: {"action": "HOLD" | "PARTIAL_2R" | "EXIT_ALL", "reason": str, "target_px": float}
+    """
+    entry_px = float(pos.get("entry_price") or pos.get("entry_px") or 0.0)
+    if entry_px <= 0 or cur_price <= 0:
+        return {"action": "HOLD", "reason": "", "target_px": 0.0}
+
+    be_armed = bool(pos.get("be_armed", False))
+    half_sold = bool(pos.get("half_sold", False))
+    eight_week_hold = bool(pos.get("eight_week_hold", False))
+
+    hi = max(float(day_high or cur_price), cur_price)
+    lo = min(float(day_low or cur_price), cur_price)
+    op = float(day_open or cur_price)
+
+    # 1) 손절(-5.5%) 또는 1R(+5.5%) 달성 후 본절 잠금(+0.3%) 스톱 체크
+    cur_stop = entry_px * (1.003 if be_armed else 0.945)
+    if lo <= cur_stop or cur_price <= cur_stop:
+        cause = "본절잠금(+0.3%)" if be_armed else "손절(-5.5%)"
+        tags = (["2R익절"] if half_sold else []) + (["8주룰"] if eight_week_hold else []) + [cause]
+        return {"action": "EXIT_ALL", "reason": "+".join(tags), "target_px": cur_stop}
+
+    # 2) 1R(+5.5%) 도달 시 본절 잠금 활성화
+    if not be_armed and hi >= entry_px * 1.055:
+        pos["be_armed"] = True
+        be_armed = True
+
+    # 3) 미너비니 8주 보유 룰: 진입 10거래일 내 +15% 이상 급등 시 최소 40거래일 보유
+    if not eight_week_hold and hold_days <= 10 and hi >= entry_px * 1.150:
+        pos["eight_week_hold"] = True
+        pos["be_armed"] = True
+        eight_week_hold = True
+        be_armed = True
+
+    # 4) 2R(+11.0%) 강세 속 50% 분할 익절
+    if not half_sold and hi >= entry_px * 1.110:
+        pos["half_sold"] = True
+        pos["be_armed"] = True
+        return {"action": "PARTIAL_2R", "reason": "2R익절(+11.0% 절반청산+본절잠금)", "target_px": entry_px * 1.110}
+
+    # 5) 클라이맥스(소진) 고점 매도: +20% 이상 수익권에서 거래량 폭발 급등 또는 대량거래 반전 음봉
+    gain_pct = (cur_price - entry_px) / entry_px * 100.0
+    day_chg_pct = ((cur_price - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
+    vol_ratio = (cur_vol / avg_vol50) if avg_vol50 > 0 else 1.0
+    rng = hi - lo
+    close_pos = ((cur_price - lo) / rng) if rng > 0 else 0.5
+
+    is_climax_blowoff = (gain_pct >= 20.0 and day_chg_pct >= 10.0 and vol_ratio >= 2.5)
+    is_climax_reversal = (is_eod and gain_pct >= 20.0 and close_pos <= 0.25 and vol_ratio >= 2.0 and cur_price < op)
+    if is_climax_blowoff or is_climax_reversal:
+        cause = "클라이맥스(급등)" if is_climax_blowoff else "클라이맥스(반전)"
+        tags = (["2R익절"] if half_sold else []) + (["8주룰"] if eight_week_hold else []) + [cause]
+        return {"action": "EXIT_ALL", "reason": "+".join(tags), "target_px": cur_price}
+
+    # 6) 장 마감(EOD) 20MA 종가 이탈 트레일링 (8주 보유 룰 발동 종목은 40거래일 이전 단기 흔들림 무시)
+    if is_eod:
+        can_trail_exit = (not eight_week_hold) or (hold_days >= 40)
+        if can_trail_exit and (half_sold or hold_days >= 10) and sma20 > 0 and cur_price < sma20:
+            tags = (["2R익절"] if half_sold else []) + (["8주룰"] if eight_week_hold else []) + ["20MA이탈"]
+            return {"action": "EXIT_ALL", "reason": "+".join(tags), "target_px": cur_price}
+        if hold_days >= 65:
+            tags = (["2R익절"] if half_sold else []) + (["8주룰"] if eight_week_hold else []) + ["65일만기"]
+            return {"action": "EXIT_ALL", "reason": "+".join(tags), "target_px": cur_price}
+
+    return {"action": "HOLD", "reason": "", "target_px": 0.0}
+
+
 def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
     """
-    SPY 일봉 기준 V4.0-Pure 시장 레짐 판별:
-      - STRONG_BULL (SPY > 20MA > 50MA): TIER_1 15%($202.50), TIER_2 7.5%($101.25), 잔여 50% 20MA/25일 추세 추종
-      - NORMAL_BULL (SPY >= 20MA):       TIER_1 8%($108.00),  TIER_2 4%($54.00),   잔여 50% 10MA/12일 관리
+    SPY 일봉 기준 V4.1-SEPA 시장 레짐 판별:
+      - STRONG_BULL (SPY > 20MA > 50MA): TIER_1 15%($202.50), TIER_2 7.5%($101.25), 20MA 트레일링 / 8주룰
+      - NORMAL_BULL (SPY >= 20MA):       TIER_1 8%($108.00),  TIER_2 4%($54.00),   20MA 트레일링 / 8주룰
       - BEAR        (SPY < 20MA):        신규 진입 0건 전면 차단 (100% SGOV 방어)
     """
     import time as _tm
@@ -23,8 +118,10 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
         "t2_pct": 0.04,
         "t1_mult": 1.0,
         "t2_mult": 0.5,
-        "trail_ma_days": 10,
-        "max_hold_days": 12,
+        "trail_ma_days": 20,
+        "max_hold_days": 65,
+        "be_trigger_mult": 1.055,
+        "t2r_mult": 1.110,
     }
     try:
         import yfinance as _yf
@@ -45,7 +142,7 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
             elif s_close > s_20 and s_20 > s_50:
                 res = {
                     "regime": "STRONG_BULL",
-                    "label": "강세장 정배열 (SPY > 20MA > 50MA -> 슬롯 15%/7.5% 가속 + 20MA 추세추종)",
+                    "label": "강세장 정배열 (SPY > 20MA > 50MA -> 슬롯 15%/7.5% + SEPA 2R/8주룰/20MA)",
                     "spy_close": s_close,
                     "sma20": s_20,
                     "sma50": s_50,
@@ -54,12 +151,14 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
                     "t1_mult": 1.875,
                     "t2_mult": 0.9375,
                     "trail_ma_days": 20,
-                    "max_hold_days": 25,
+                    "max_hold_days": 65,
+                    "be_trigger_mult": 1.055,
+                    "t2r_mult": 1.110,
                 }
             else:
                 res = {
                     "regime": "NORMAL_BULL",
-                    "label": "일반 상승장 (SPY >= 20MA -> 기본 슬롯 8%/4% + 10MA 관리)",
+                    "label": "일반 상승장 (SPY >= 20MA -> 슬롯 8%/4% + SEPA 2R/8주룰/20MA)",
                     "spy_close": s_close,
                     "sma20": s_20,
                     "sma50": s_50,
@@ -67,8 +166,10 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
                     "t2_pct": 0.04,
                     "t1_mult": 1.0,
                     "t2_mult": 0.5,
-                    "trail_ma_days": 10,
-                    "max_hold_days": 12,
+                    "trail_ma_days": 20,
+                    "max_hold_days": 65,
+                    "be_trigger_mult": 1.055,
+                    "t2r_mult": 1.110,
                 }
             _v40_get_spy_regime._cache = {"ts": now_ts, "data": res}
             return res
@@ -85,6 +186,9 @@ def _v31_init_catalyst_filter():
     from datetime import datetime as _cdt, timedelta as _ctd, timezone as _ctz
 
     _bi.v40_get_spy_regime = _v40_get_spy_regime
+    _bi.v41_get_spy_regime = _v40_get_spy_regime
+    _bi.v41_evaluate_sepa_exit = v41_evaluate_sepa_exit
+    _bi.V41_SEPA_RULES = V41_SEPA_RULES
 
     _KST = _ctz(_ctd(hours=9))
     _NOTES_PATH = _co.path.join("paper_logs", "catalyst_notes.json")
@@ -145,10 +249,11 @@ def _v31_init_catalyst_filter():
         t1_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_1"], key=lambda x: -x["score"])
         t2_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_2"], key=lambda x: -x["score"])
 
-        print(f"\n=== [V4.0-Pure 시장 레짐: {reg['label']}] ===")
+        print(f"\n=== [V4.1-SEPA 시장 레짐: {reg['label']}] ===")
         if reg["spy_close"] > 0:
-            print(f"    SPY: ${reg['spy_close']:.2f} | 20MA: ${reg['sma20']:.2f} | 50MA: ${reg['sma50']:.2f} | 잔여트레일링: {reg['trail_ma_days']}MA (최대 {reg['max_hold_days']}일)")
-        print(f"=== [V4.0-Pure 감시 목록: TIER_1(${t1_usd:.2f}, {reg['t1_pct']*100:.1f}%) + TIER_2(${t2_usd:.2f}, {reg['t2_pct']*100:.1f}%)] ===")
+            print(f"    SPY: ${reg['spy_close']:.2f} | 20MA: ${reg['sma20']:.2f} | 50MA: ${reg['sma50']:.2f}")
+        print("    SEPA 익절: 손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 절반익절 | 8주룰(10일내+15%->40일) | 클라이맥스(+20%+) | 20MA 트레일링")
+        print(f"=== [V4.1-SEPA 감시 목록: TIER_1(${t1_usd:.2f}, {reg['t1_pct']*100:.1f}%) + TIER_2(${t2_usd:.2f}, {reg['t2_pct']*100:.1f}%)] ===")
         for r in t1_list:
             print(f" - [TIER_1 | ${t1_usd:>6.2f}] {r['ticker']:<6} | {r['summary']}")
         for r in t2_list:
@@ -161,12 +266,16 @@ def _v31_init_catalyst_filter():
     _announced = {"done": False}
     _in_eval = {"active": False}
 
-    def _apply_v40_item_params(item: dict, mult: float, tier_tag: str, reg: dict) -> None:
+    def _apply_v41_item_params(item: dict, mult: float, tier_tag: str, reg: dict) -> None:
         item["slot_scale"] = mult
         item["catalyst_tier"] = tier_tag
         item["market_regime"] = reg["regime"]
-        item["trail_ma_days"] = reg["trail_ma_days"]
-        item["max_hold_days"] = reg["max_hold_days"]
+        item["trail_ma_days"] = 20
+        item["max_hold_days"] = 65
+        item["be_trigger_mult"] = 1.055
+        item["t2r_mult"] = 1.110
+        item["eight_week_rule"] = True
+        item["climax_exit_rule"] = True
         if abs(mult - 1.0) > 1e-6:
             for k in list(item.keys()):
                 lk = k.lower()
@@ -209,13 +318,13 @@ def _v31_init_catalyst_filter():
                     sc = scores.get(t, {})
                     tier = sc.get("tier")
                     if tier == "TIER_1":
-                        _apply_v40_item_params(item, reg["t1_mult"], "TIER_1", reg)
-                        item["catalyst_headline"] = f"[TIER_1 ${t1_usd:.0f}|{reg['trail_ma_days']}MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        _apply_v41_item_params(item, reg["t1_mult"], "TIER_1", reg)
+                        item["catalyst_headline"] = f"[TIER_1 ${t1_usd:.0f}|SEPA-2R/8W/20MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t1_tickers.append(t)
                     elif tier == "TIER_2":
-                        _apply_v40_item_params(item, reg["t2_mult"], "TIER_2", reg)
-                        item["catalyst_headline"] = f"[TIER_2 ${t2_usd:.0f}|{reg['trail_ma_days']}MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        _apply_v41_item_params(item, reg["t2_mult"], "TIER_2", reg)
+                        item["catalyst_headline"] = f"[TIER_2 ${t2_usd:.0f}|SEPA-2R/8W/20MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t2_tickers.append(t)
             data = filtered
@@ -223,9 +332,10 @@ def _v31_init_catalyst_filter():
         if not _announced["done"]:
             _announced["done"] = True
             skipped_cnt = max(0, total_cnt - len(t1_tickers) - len(t2_tickers))
-            print(f"[V4.0-Pure 레짐 판정] {reg['label']}")
+            print(f"[V4.1-SEPA 레짐 판정] {reg['label']}")
+            print("[V4.1-SEPA 익절 규칙] 손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 절반익절 | 8주룰(40일) | 클라이맥스 매도 | 20MA 트레일링")
             print(
-                f"[V4.0-Pure 차등 감시] 전체 {total_cnt}종목 중 TIER_1(${t1_usd:.2f}) {len(t1_tickers)}종목 + "
+                f"[V4.1-SEPA 차등 감시] 전체 {total_cnt}종목 중 TIER_1(${t1_usd:.2f}) {len(t1_tickers)}종목 + "
                 f"TIER_2(${t2_usd:.2f}) {len(t2_tickers)}종목 감시 (NOISE/피인수 {skipped_cnt}종목 차단)"
             )
             for t in t1_tickers:
