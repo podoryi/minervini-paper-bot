@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Minervini V3.5 차등 슬롯(TIER_1 100% $108 / TIER_2 50% $54 / NOISE 차단) 적용
-기간별(1개월 / 3개월 / 1년) 백테스트 검증기 (backtest_v34_periods.py)
+Minervini V3.5 차등 슬롯(TIER_1 $108 / TIER_2 $54 / NOISE 차단) + SGOV 연 4.2% 대기 현금 이자 합산
+기간별(1개월 / 3개월 / 1년) 총자산 성과 vs SPY 단순보유 비교 백테스트 (backtest_v34_periods.py)
 """
 
 import json
@@ -25,8 +25,11 @@ WL_PATH = os.path.join("paper_logs", "active_watchlist.json")
 SCORES_PATH = os.path.join("paper_logs", "catalyst_scores.json")
 
 INITIAL_CAPITAL = 1350.0
-BASE_SLOT_SIZE = 108.0       # TIER_1 (70점+): 100% 정상 슬롯 ($108.00)
-TIER2_SLOT_SCALE = 0.5       # TIER_2 (50~69점): 50% 축소 슬롯 ($54.00)
+BASE_SLOT_SIZE = 108.0          # TIER_1 (70점+): 100% 정상 슬롯 ($108.00)
+TIER2_SLOT_SCALE = 0.5          # TIER_2 (50~69점): 50% 축소 슬롯 ($54.00)
+SGOV_ANNUAL_YIELD = 0.042       # 미투입 대기 현금 SGOV 연환산 이자율 (4.20%)
+TRADING_DAYS_PER_YEAR = 252.0
+
 STOP_LOSS_PCT = -5.5
 BE_TRIGGER_PCT = 3.0
 BE_LOCK_PCT = 0.3
@@ -105,10 +108,6 @@ def download_clean_history(tickers: list[str], days_back: int = 430) -> dict[str
 
 
 def find_pead_base_pivot(df: pd.DataFrame, i: int) -> float:
-    """
-    i번째 거래일 직전 3~15거래일 이내 촉매 갭/급등(+3.5% 갭 또는 +6% 장대양봉 + 거래량 1.35x+) 이후
-    고점 대비 16% 이내 깊이로 응축한 PEAD 베이스의 돌파 피벗가를 반환합니다.
-    """
     if i < 55:
         return 0.0
 
@@ -155,10 +154,15 @@ def simulate_trades(
     min_rvol: float,
     max_chase_pct: float,
     slot_scale_map: dict[str, float] | None = None,
+    sgov_yield: float = SGOV_ANNUAL_YIELD,
 ) -> dict:
-    spy_dates = spy_df.index[-lookback_bars:]
-    if len(spy_dates) == 0 or not target_tickers:
-        return {"trades": 0, "win_rate": 0.0, "pf": 0.0, "avg_ret": 0.0, "tot_usd": 0.0, "cum_pct": 0.0, "mdd_pct": 0.0}
+    spy_dates = spy_df.index[-min(lookback_bars, len(spy_df)) :]
+    if len(spy_dates) == 0:
+        return {
+            "trades": 0, "win_rate": 0.0, "pf": 0.0,
+            "trade_usd": 0.0, "sgov_usd": 0.0, "tot_usd": 0.0,
+            "cum_pct": 0.0, "mdd_pct": 0.0, "avg_cash_pct": 100.0,
+        }
 
     start_date = spy_dates[0]
     end_date = spy_dates[-1]
@@ -265,49 +269,92 @@ def simulate_trades(
 
             net_pct = realized_pct - ROUND_TRIP_COST_PCT
             net_usd = eff_slot_usd * (net_pct / 100.0)
-            trades.append({"entry_dt": dt, "exit_dt": exit_dt, "ticker": tkr, "slot_usd": eff_slot_usd, "net_pct": net_pct, "net_usd": net_usd})
+            trades.append({
+                "entry_dt": dt,
+                "exit_dt": exit_dt,
+                "ticker": tkr,
+                "slot_usd": eff_slot_usd,
+                "net_pct": net_pct,
+                "net_usd": net_usd,
+            })
             cooldown_until = exit_dt
 
-    if not trades:
-        return {"trades": 0, "win_rate": 0.0, "pf": 0.0, "avg_ret": 0.0, "tot_usd": 0.0, "cum_pct": 0.0, "mdd_pct": 0.0}
-
-    trades.sort(key=lambda x: x["exit_dt"])
-    wins = [t["net_usd"] for t in trades if t["net_usd"] > 0]
-    losses = [t["net_usd"] for t in trades if t["net_usd"] <= 0]
-    win_rate = len(wins) / len(trades) * 100.0
-    gross_win = sum(wins)
-    gross_loss = abs(sum(losses))
-    pf = (gross_win / gross_loss) if gross_loss > 0 else (99.9 if gross_win > 0 else 0.0)
-    avg_ret = sum(t["net_pct"] for t in trades) / len(trades)
-    tot_usd = sum(t["net_usd"] for t in trades)
-    cum_pct = (tot_usd / INITIAL_CAPITAL) * 100.0
+    # 일별 총자산 곡선 시뮬레이션: 매일 보유 포지션 투입금을 제외한 대기 현금에 SGOV 연 4.2% 일할 이자 가산
+    daily_rate = sgov_yield / TRADING_DAYS_PER_YEAR
+    exits_by_date: dict[pd.Timestamp, float] = {}
+    for t in trades:
+        exits_by_date[t["exit_dt"]] = exits_by_date.get(t["exit_dt"], 0.0) + t["net_usd"]
 
     eq = INITIAL_CAPITAL
     peak = INITIAL_CAPITAL
     max_dd = 0.0
-    for t in trades:
-        eq += t["net_usd"]
+    sgov_total_usd = 0.0
+    cash_ratio_sum = 0.0
+
+    for d in spy_dates:
+        deployed_usd = sum(t["slot_usd"] for t in trades if t["entry_dt"] <= d <= t["exit_dt"])
+        idle_cash = max(0.0, eq - deployed_usd)
+        cash_ratio_sum += (idle_cash / eq * 100.0) if eq > 0 else 100.0
+
+        day_interest = idle_cash * daily_rate
+        sgov_total_usd += day_interest
+        eq += day_interest
+
+        if d in exits_by_date:
+            eq += exits_by_date[d]
+
         if eq > peak:
             peak = eq
         dd = (eq - peak) / peak * 100.0
         if dd < max_dd:
             max_dd = dd
 
+    trade_usd = sum(t["net_usd"] for t in trades)
+    tot_usd = trade_usd + sgov_total_usd
+    cum_pct = (tot_usd / INITIAL_CAPITAL) * 100.0
+    avg_cash_pct = cash_ratio_sum / len(spy_dates)
+
+    if not trades:
+        return {
+            "trades": 0,
+            "win_rate": 0.0,
+            "pf": 0.0,
+            "trade_usd": 0.0,
+            "sgov_usd": sgov_total_usd,
+            "tot_usd": tot_usd,
+            "cum_pct": cum_pct,
+            "mdd_pct": max_dd,
+            "avg_cash_pct": avg_cash_pct,
+        }
+
+    wins = [t["net_usd"] for t in trades if t["net_usd"] > 0]
+    losses = [t["net_usd"] for t in trades if t["net_usd"] <= 0]
+    win_rate = len(wins) / len(trades) * 100.0
+    gross_win = sum(wins)
+    gross_loss = abs(sum(losses))
+    pf = (gross_win / gross_loss) if gross_loss > 0 else (99.9 if gross_win > 0 else 0.0)
+
     return {
         "trades": len(trades),
         "win_rate": win_rate,
         "pf": pf,
-        "avg_ret": avg_ret,
+        "trade_usd": trade_usd,
+        "sgov_usd": sgov_total_usd,
         "tot_usd": tot_usd,
         "cum_pct": cum_pct,
         "mdd_pct": max_dd,
+        "avg_cash_pct": avg_cash_pct,
     }
 
 
 def calc_spy_benchmark(spy_df: pd.DataFrame, lookback_bars: int) -> dict:
     sub = spy_df.iloc[-min(lookback_bars, len(spy_df)) :]
     if len(sub) < 2:
-        return {"trades": 1, "win_rate": 0.0, "pf": 0.0, "avg_ret": 0.0, "tot_usd": 0.0, "cum_pct": 0.0, "mdd_pct": 0.0}
+        return {
+            "trades": 1, "win_rate": 0.0, "pf": 0.0,
+            "trade_usd": 0.0, "sgov_usd": 0.0, "tot_usd": 0.0,
+            "cum_pct": 0.0, "mdd_pct": 0.0, "avg_cash_pct": 0.0,
+        }
     start_px = float(sub["Close"].iloc[0])
     end_px = float(sub["Close"].iloc[-1])
     cum_pct = (end_px - start_px) / start_px * 100.0
@@ -319,10 +366,12 @@ def calc_spy_benchmark(spy_df: pd.DataFrame, lookback_bars: int) -> dict:
         "trades": 1,
         "win_rate": 100.0 if cum_pct > 0 else 0.0,
         "pf": 99.9 if cum_pct > 0 else 0.0,
-        "avg_ret": cum_pct,
+        "trade_usd": tot_usd,
+        "sgov_usd": 0.0,
         "tot_usd": tot_usd,
         "cum_pct": cum_pct,
         "mdd_pct": mdd_pct,
+        "avg_cash_pct": 0.0,
     }
 
 
@@ -330,18 +379,14 @@ def main():
     all_tickers, tier1_set, tier2_set, noise_set = load_universe()
     active_v35_set = tier1_set | tier2_set
 
-    # V3.5 차등 슬롯 매핑 (TIER_1: 1.0x=$108, TIER_2: 0.5x=$54, NOISE: 0.0x=차단)
     v35_scale_map = {t: 1.0 for t in tier1_set}
     v35_scale_map.update({t: TIER2_SLOT_SCALE for t in tier2_set})
-
-    # 전체 20종목에 V3.5 차등 슬롯(TIER_1 $108 / 비-TIER_1 $54)을 적용한 동적 유입 시뮬레이션 맵
     all_tiered_scale_map = {t: (1.0 if t in tier1_set else TIER2_SLOT_SCALE) for t in all_tickers}
 
     print(
-        f"[V3.5 백테스트 준비] 전체 {len(all_tickers)}종목 | "
-        f"TIER_1($108, 100%): {sorted(tier1_set)} ({len(tier1_set)}개) | "
-        f"TIER_2($54, 50%): {sorted(tier2_set)} ({len(tier2_set)}개) | "
-        f"NOISE(차단): {len(noise_set)}개"
+        f"[V3.5 총자산 백테스트] 전체 {len(all_tickers)}종목 | "
+        f"TIER_1($108): {sorted(tier1_set)} | TIER_2($54): {sorted(tier2_set)} | "
+        f"NOISE(차단): {len(noise_set)}개 | 대기현금 SGOV 연 {SGOV_ANNUAL_YIELD*100:.1f}%"
     )
     print("[데이터 수집] SPY 및 후보 20종목 최근 1년+ 일봉 조회 중...")
 
@@ -357,57 +402,56 @@ def main():
         ("최근 1년 (252거래일)", 252),
     ]
 
-    sep = "=" * 102
+    sep = "=" * 116
     print("\n" + sep)
-    print(" [Minervini V3.5 차등 슬롯(TIER_1 $108 / TIER_2 $54 / NOISE 차단) 기간별 성과 비교]")
-    print(f" 기준 시드: ${INITIAL_CAPITAL:,.2f} | TIER_1 슬롯: $108.00 | TIER_2 슬롯: $54.00 | 손절 -5.5% | 본절잠금 +3.0%->+0.3%")
+    print(" [Minervini V3.5 총자산(매매손익 + SGOV 4.2% 대기이자) vs SPY 단순보유 기간별 성과 비교]")
+    print(f" 기준 시드: ${INITIAL_CAPITAL:,.2f} | TIER_1: $108 | TIER_2: $54 | SGOV 대기이자: 연 4.20% 일할 | 손절 -5.5% | 본절 +3.0%->+0.3%")
     print(sep)
 
     for p_label, bars in periods:
         d_start = spy_df.index[-min(bars, len(spy_df))].strftime("%Y-%m-%d")
         d_end = spy_df.index[-1].strftime("%Y-%m-%d")
 
-        # 1) V3.5 실전 적용군 (TIER_1 $108 + TIER_2 $54 + NOISE 차단 + 전 가드)
         r1 = simulate_trades(
             hist_map, spy_df, active_v35_set, bars,
             use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5,
             slot_scale_map=v35_scale_map,
         )
-        # 2) V3.5 동적 유입 시뮬레이션 (TIER_1 $108 + 나머지 후보 $54 축소 슬롯 + 전 가드)
         r2 = simulate_trades(
             hist_map, spy_df, set(all_tickers), bars,
             use_spy_gate=True, use_pead_base=True, min_rvol=1.40, max_chase_pct=2.5,
             slot_scale_map=all_tiered_scale_map,
         )
-        # 3) 필터 미적용 대조군 (전체 20종목 균등 $108 + 게이트 OFF)
         r3 = simulate_trades(
             hist_map, spy_df, set(all_tickers), bars,
             use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0,
             slot_scale_map=None,
         )
-        # 4) V3.5 제외군 (NOISE 16종목 단독 역검증)
         r4 = simulate_trades(
             hist_map, spy_df, noise_set, bars,
             use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0,
             slot_scale_map=None,
         )
-        # 5) 동일 기간 SPY 단순보유(Buy & Hold) 벤치마크
         r_spy = calc_spy_benchmark(spy_df, bars)
 
         print(f"\n▶ {p_label}  [{d_start} ~ {d_end}]")
-        print(f" {'전략 구분':<36} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
-        print("-" * 102)
+        print(
+            f" {'전략 구분':<35} | {'진입':>4} | {'승률':>6} | {'PF':>5} | "
+            f"{'매매손익($)':>10} | {'SGOV이자':>8} | {'총자산손익':>10} | {'총수익률':>8} | {'총MDD':>7}"
+        )
+        print("-" * 116)
         for name, r in [
-            ("① V3.5 실전 (TIER_1 $108+TIER_2 $54)", r1),
-            ("② V3.5 차등가드 (20종목 $108/$54)", r2),
-            ("③ 필터 미적용 (20종목 균등 $108)", r3),
+            ("① V3.5 실전 (TIER_1 $108+SGOV)", r1),
+            ("② V3.5 차등가드 ($108/$54+SGOV)", r2),
+            ("③ 필터 미적용 (균등 $108+SGOV)", r3),
             ("④ V3.5 제외군 (NOISE 차단목록)", r4),
             ("⑤ 벤치마크: SPY 단순보유 ($1,350)", r_spy),
         ]:
             pf_str = "INF" if r["pf"] >= 90 else f"{r['pf']:.2f}"
             print(
-                f" {name:<34} | {r['trades']:>4}건 | {r['win_rate']:>6.1f}% | {pf_str:>5} | "
-                f"{r['avg_ret']:>+7.2f}% | ${r['tot_usd']:>+9.2f} | {r['cum_pct']:>+8.2f}% | {r['mdd_pct']:>6.2f}%"
+                f" {name:<33} | {r['trades']:>3}건 | {r['win_rate']:>5.1f}% | {pf_str:>5} | "
+                f"${r['trade_usd']:>+9.2f} | ${r['sgov_usd']:>+7.2f} | ${r['tot_usd']:>+9.2f} | "
+                f"{r['cum_pct']:>+7.2f}% | {r['mdd_pct']:>6.2f}%"
             )
 
     print("\n" + sep)
