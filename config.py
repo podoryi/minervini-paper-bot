@@ -49,7 +49,8 @@ class TradingConfig:
 
     @property
     def hard_stop_pct(self) -> float:
-        return {"BULL": 0.080, "CAUTION": 0.065, "BEAR": 0.055}.get(self.market_regime, 0.065)
+        # V4.1-SEPA: 전 국면 초기 손절 1R = -5.5% 통일
+        return 0.055
 
     @property
     def stage1_trim_gain_pct(self) -> float:

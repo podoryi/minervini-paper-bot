@@ -21,9 +21,21 @@ class Position:
     highest_price: float = 0.0
     partial_sold: bool = False
     last_counted_date: str = ""
+    be_armed: bool = False
+    eight_week_hold: bool = False
 
 
 class ExecutionEngine:
+    """
+    V4.1-SEPA 실전 집행 엔진:
+      - 초기 손절: -5.5% (1R)
+      - 본절 잠금: +5.5% (1R) 도달 시 +0.3% 스톱 잠금
+      - 강세 분할 익절: +11.0% (2R) 도달 시 50% 매도
+      - 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보유
+      - 클라이맥스 매도: +20.0% 이상 수익권 거래량 폭발 급등 또는 대량거래 반전 음봉 시 전량 청산
+      - 추세 트레일링: 20MA 종가 이탈 (최대 65거래일)
+    """
+
     def __init__(self, config: TradingConfig, risk_mgr: RiskManager, broker):
         self.cfg = config
         self.risk_mgr = risk_mgr
@@ -33,6 +45,21 @@ class ExecutionEngine:
 
     def load_watchlist(self, signals: List[ScreenerSignal]):
         self.watchlist = {s.ticker: s for s in signals if s.ticker not in self.positions}
+
+    def _build_exit_reason(self, pos: Position, cause: str) -> str:
+        tags = []
+        if pos.partial_sold:
+            tags.append("2R익절")
+        if pos.eight_week_hold:
+            tags.append("8주룰")
+        tags.append(cause)
+        return "+".join(tags)
+
+    def _arm_breakeven_if_needed(self, pos: Position) -> None:
+        pos.be_armed = True
+        be_lock = round(pos.avg_price * 1.003, 4)
+        if pos.stop_price < be_lock:
+            pos.stop_price = be_lock
 
     def on_intraday_tick(
         self,
@@ -47,22 +74,30 @@ class ExecutionEngine:
     ):
         equity = self.broker.get_total_equity()
 
-        # ================= [A] 보유 포지션 장중 관리 =================
+        # ================= [A] 보유 포지션 장중 V4.1-SEPA 관리 =================
         if ticker in self.positions:
             pos = self.positions[ticker]
             pos.highest_price = max(pos.highest_price, current_price)
+            gain_pct = (current_price - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
 
+            # 기존 저장 포지션 복원 시 stop_price가 본절 이상이면 be_armed 자동 동기화
+            if not pos.be_armed and pos.stop_price >= pos.avg_price * 1.002:
+                pos.be_armed = True
+
+            # 1) 초기 손절(-5.5%) 또는 1R 달성 후 본절 잠금(+0.3%) 스톱 체결
             if current_price <= pos.stop_price:
-                reason = "TRAILING_STOP_WIN" if current_price > pos.avg_price else "HARD_STOP_LOSS"
+                cause = "본절잠금" if pos.be_armed else "손절"
+                reason = self._build_exit_reason(pos, cause)
                 self.broker.sell_market(ticker, pos.shares, reason=reason)
                 if current_price <= pos.avg_price:
                     self.risk_mgr.record_stop_out(ticker, now)
                 del self.positions[ticker]
                 return
 
+            # 2) 돌파 확인 2차 분할 진입 (tranche 1 -> 2, +2% 확인 시 잔여 50% 투입)
             if (
                 pos.tranche == 1
-                and current_price >= pos.avg_price * 1.02
+                and gain_pct >= 0.02
                 and (current_vol >= vol_sma50 * 1.3 or projected_vol >= vol_sma50 * 1.35)
             ):
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
@@ -73,27 +108,37 @@ class ExecutionEngine:
                         pos.shares = round(pos.shares + add_qty, 4)
                         pos.avg_price = total_cost / pos.shares
                         pos.tranche = 2
-                        pos.stop_price = max(pos.stop_price, pos.pivot_price * 0.985)
+                        sepa_1r_stop = round(pos.avg_price * 0.945, 4)
+                        pos.stop_price = max(pos.stop_price, sepa_1r_stop)
                 return
 
-            gain_pct = (current_price - pos.avg_price) / pos.avg_price
-            if (
-                self.cfg.market_regime == "BULL"
-                and pos.tranche == 2
-                and gain_pct >= 0.10
-                and current_price > sma20
-                and current_price > prev_high5
-                and (current_vol >= vol_sma50 * 1.2 or projected_vol >= vol_sma50 * 1.25)
-            ):
-                lead_qty = self.risk_mgr.get_leader_add_shares(equity, pos.shares, current_price)
-                if lead_qty > 0:
-                    fill_price = self.broker.buy_market(ticker, lead_qty, reason="PYRAMID_LEADER_24PCT")
-                    if fill_price > 0:
-                        total_cost = (pos.avg_price * pos.shares) + (fill_price * lead_qty)
-                        pos.shares = round(pos.shares + lead_qty, 4)
-                        pos.avg_price = total_cost / pos.shares
-                        pos.tranche = 3
-                        pos.stop_price = max(pos.stop_price, pos.avg_price)
+            # 3) 1R(+5.5%) 도달 시 본절(+0.3%) 잠금 활성화
+            if not pos.be_armed and gain_pct >= 0.055:
+                self._arm_breakeven_if_needed(pos)
+
+            # 4) 미너비니 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보유
+            if not pos.eight_week_hold and pos.days_held <= 10 and gain_pct >= 0.15:
+                pos.eight_week_hold = True
+                self._arm_breakeven_if_needed(pos)
+
+            # 5) 2R(+11.0%) 강세 속 50% 분할 익절 + 본절 잠금
+            if not pos.partial_sold and gain_pct >= 0.110:
+                sell_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
+                if sell_qty > 0:
+                    self.broker.sell_market(ticker, sell_qty, reason="2R익절")
+                    pos.shares = round(pos.shares - sell_qty, 4)
+                    pos.partial_sold = True
+                    self._arm_breakeven_if_needed(pos)
+                    if pos.shares <= 0:
+                        del self.positions[ticker]
+                        return
+
+            # 6) 장중 클라이맥스(소진) 급등 매도: +20% 이상 수익권 + 거래량 2.5배 폭발
+            vol_ratio = (projected_vol / vol_sma50) if vol_sma50 > 0 else 1.0
+            if gain_pct >= 0.25 and vol_ratio >= 2.5 and current_price > prev_high5:
+                reason = self._build_exit_reason(pos, "클라이맥스(급등)")
+                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                del self.positions[ticker]
             return
 
         # ================= [B] 감시 종목 피벗 포인트 돌파 진입 =================
@@ -110,12 +155,15 @@ class ExecutionEngine:
                     if trial_qty > 0:
                         fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")
                         if fill_price > 0:
+                            sepa_stop = round(fill_price * 0.945, 4)
+                            raw_stop = float(sig.suggested_stop or 0.0)
+                            init_stop = max(raw_stop, sepa_stop) if 0 < raw_stop < fill_price else sepa_stop
                             self.positions[ticker] = Position(
                                 ticker=ticker,
                                 shares=trial_qty,
                                 avg_price=fill_price,
                                 pivot_price=sig.pivot_price,
-                                stop_price=sig.suggested_stop,
+                                stop_price=init_stop,
                                 entry_date=now,
                                 days_held=0,
                                 tranche=1,
@@ -124,7 +172,7 @@ class ExecutionEngine:
                             del self.watchlist[ticker]
 
     def on_market_close_check(self, ticker: str, daily_df: pd.DataFrame, now: datetime):
-        if ticker not in self.positions or len(daily_df) < 60:
+        if ticker not in self.positions or len(daily_df) < 25:
             return
 
         pos = self.positions[ticker]
@@ -136,66 +184,52 @@ class ExecutionEngine:
         curr = daily_df.iloc[-1]
         prev = daily_df.iloc[-2]
         sma20 = float(daily_df["Close"].rolling(20).mean().iloc[-1])
-        sma50 = float(daily_df["Close"].rolling(50).mean().iloc[-1])
-        vol_sma50 = float(daily_df["Volume"].rolling(50).mean().iloc[-1])
+        vol_sma50 = float(daily_df["Volume"].rolling(50).mean().iloc[-1]) if len(daily_df) >= 50 else float(daily_df["Volume"].mean())
 
         c_px = float(curr["Close"])
         o_px = float(curr["Open"])
+        h_px = float(curr["High"])
+        l_px = float(curr["Low"])
         vol = float(curr["Volume"])
-        gain_pct = (c_px - pos.avg_price) / pos.avg_price
+        prev_c = float(prev["Close"])
 
-        # 1. 3대 이상징후 손절
-        cond_sma20_heavy = (c_px < sma20) and (vol > vol_sma50) and (gain_pct < 0.03)
-        cond_failed_bo = (c_px < pos.pivot_price * 0.985) and (c_px < o_px) and (vol > vol_sma50 * 1.3)
+        pos.highest_price = max(pos.highest_price, h_px, c_px)
+        gain_pct = (c_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
+        high_gain_pct = (h_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
 
-        recent3 = daily_df.iloc[-3:]
-        cond_3lows = (
-            recent3["Low"].iloc[0] > recent3["Low"].iloc[1] > recent3["Low"].iloc[2]
-            and float(recent3["Volume"].mean()) > vol_sma50
-            and c_px < sma20
-            and gain_pct < 0.03
-        )
+        # 일중 고점 기준 1R 본절잠금 및 8주 보유 룰 동기화
+        if not pos.be_armed and high_gain_pct >= 0.055:
+            self._arm_breakeven_if_needed(pos)
+        if not pos.eight_week_hold and pos.days_held <= 10 and high_gain_pct >= 0.15:
+            pos.eight_week_hold = True
+            self._arm_breakeven_if_needed(pos)
 
-        if cond_sma20_heavy or cond_failed_bo or cond_3lows:
-            reason = (
-                "ANOMALY_SMA20_VOL" if cond_sma20_heavy
-                else "ANOMALY_3LOWS" if cond_3lows
-                else "ANOMALY_FAILED_BO"
-            )
+        # 1. 클라이맥스(소진) 고점 매도: +20% 이상 수익권에서 거래량 폭발 급등 또는 대량거래 반전 음봉
+        day_chg_pct = ((c_px - prev_c) / prev_c) if prev_c > 0 else 0.0
+        vol_ratio = (vol / vol_sma50) if vol_sma50 > 0 else 1.0
+        rng = h_px - l_px
+        close_pos = ((c_px - l_px) / rng) if rng > 0 else 0.5
+
+        is_climax_blowoff = (gain_pct >= 0.20 and day_chg_pct >= 0.10 and vol_ratio >= 2.5)
+        is_climax_reversal = (gain_pct >= 0.20 and close_pos <= 0.25 and vol_ratio >= 2.0 and c_px < o_px)
+        if is_climax_blowoff or is_climax_reversal:
+            cause = "클라이맥스(급등)" if is_climax_blowoff else "클라이맥스(반전)"
+            reason = self._build_exit_reason(pos, cause)
             self.broker.sell_market(ticker, pos.shares, reason=reason)
-            if c_px <= pos.avg_price:
-                self.risk_mgr.record_stop_out(ticker, now)
             del self.positions[ticker]
             return
 
-        # 2. 12거래일 정체 종목 순환매
-        if pos.days_held >= self.cfg.stagnant_days_limit and gain_pct < 0.03:
-            self.broker.sell_market(ticker, pos.shares, reason="DEAD_MONEY_ROTATION")
+        # 2. 20MA 종가 이탈 트레일링 (8주 보유 룰 발동 종목은 40거래일 이전 단기 흔들림 무시)
+        can_trail_exit = (not pos.eight_week_hold) or (pos.days_held >= 40)
+        if can_trail_exit and (pos.partial_sold or pos.days_held >= 10):
+            if sma20 > 0 and c_px < sma20:
+                reason = self._build_exit_reason(pos, "20MA이탈")
+                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                del self.positions[ticker]
+                return
+
+        # 3. 최대 보유 상한 65거래일 만기 청산
+        if pos.days_held >= 65:
+            reason = self._build_exit_reason(pos, "65일만기")
+            self.broker.sell_market(ticker, pos.shares, reason=reason)
             del self.positions[ticker]
-            return
-
-        # 3. 3단계 분할 익절
-        daily_drop_pct = (c_px - float(prev["Close"])) / float(prev["Close"])
-        since_entry = daily_df.loc[daily_df.index >= pos.entry_date.strftime("%Y-%m-%d"), "Close"].pct_change()
-        max_drop_since_entry = float(since_entry.min()) if not since_entry.empty else daily_drop_pct
-
-        if (c_px < sma50 and vol > vol_sma50) or (daily_drop_pct <= -0.08 and daily_drop_pct <= max_drop_since_entry):
-            self.broker.sell_market(ticker, pos.shares, reason="TP_STAGE3_OVERT_SELL")
-            del self.positions[ticker]
-            return
-
-        if gain_pct >= 0.12 and (c_px < float(prev["Close"])) and (vol >= vol_sma50 * 2.2):
-            sell_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
-            if sell_qty > 0:
-                self.broker.sell_market(ticker, sell_qty, reason="TP_STAGE2_REVERSAL_TRIM")
-                pos.shares = round(pos.shares - sell_qty, 4)
-                pos.stop_price = max(pos.stop_price, pos.avg_price * 1.02)
-            return
-
-        if not pos.partial_sold and gain_pct >= self.cfg.stage1_trim_gain_pct:
-            sell_qty = round(pos.shares / 3.0, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 3))
-            if sell_qty > 0:
-                self.broker.sell_market(ticker, sell_qty, reason="TP_STAGE1_STRENGTH_TRIM")
-                pos.shares = round(pos.shares - sell_qty, 4)
-                pos.partial_sold = True
-                pos.stop_price = max(pos.stop_price, pos.avg_price * 1.03)
