@@ -1,10 +1,90 @@
 
 # === [V3.1 CATALYST-ONLY FILTER & CLI] ===
+def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
+    """
+    SPY 일봉 기준 V4.0-Pure 시장 레짐 판별:
+      - STRONG_BULL (SPY > 20MA > 50MA): TIER_1 15%($202.50), TIER_2 7.5%($101.25), 잔여 50% 20MA/25일 추세 추종
+      - NORMAL_BULL (SPY >= 20MA):       TIER_1 8%($108.00),  TIER_2 4%($54.00),   잔여 50% 10MA/12일 관리
+      - BEAR        (SPY < 20MA):        신규 진입 0건 전면 차단 (100% SGOV 방어)
+    """
+    import time as _tm
+    cache = getattr(_v40_get_spy_regime, "_cache", None)
+    now_ts = _tm.time()
+    if not force_refresh and cache and (now_ts - cache["ts"] < 300):
+        return cache["data"]
+
+    default_res = {
+        "regime": "BEAR",
+        "label": "하락·약세장 (SPY < 20MA -> 100% SGOV 방어)",
+        "spy_close": 0.0,
+        "sma20": 0.0,
+        "sma50": 0.0,
+        "t1_pct": 0.08,
+        "t2_pct": 0.04,
+        "t1_mult": 1.0,
+        "t2_mult": 0.5,
+        "trail_ma_days": 10,
+        "max_hold_days": 12,
+    }
+    try:
+        import yfinance as _yf
+        import pandas as _pd
+        df = _yf.Ticker("SPY").history(period="4mo", interval="1d", auto_adjust=False)
+        if df is not None and len(df) >= 50:
+            if isinstance(df.columns, _pd.MultiIndex):
+                df.columns = [c[0] for c in df.columns]
+            closes = df["Close"].dropna().astype(float)
+            s_close = float(closes.iloc[-1])
+            s_20 = float(closes.rolling(20).mean().iloc[-1])
+            s_50 = float(closes.rolling(50).mean().iloc[-1])
+            s_20_prev3 = float(closes.rolling(20).mean().iloc[-4])
+            s_slp = s_20 - s_20_prev3
+
+            if s_close < s_20 or (s_close < s_50 and s_slp < 0):
+                res = dict(default_res, spy_close=s_close, sma20=s_20, sma50=s_50)
+            elif s_close > s_20 and s_20 > s_50:
+                res = {
+                    "regime": "STRONG_BULL",
+                    "label": "강세장 정배열 (SPY > 20MA > 50MA -> 슬롯 15%/7.5% 가속 + 20MA 추세추종)",
+                    "spy_close": s_close,
+                    "sma20": s_20,
+                    "sma50": s_50,
+                    "t1_pct": 0.15,
+                    "t2_pct": 0.075,
+                    "t1_mult": 1.875,
+                    "t2_mult": 0.9375,
+                    "trail_ma_days": 20,
+                    "max_hold_days": 25,
+                }
+            else:
+                res = {
+                    "regime": "NORMAL_BULL",
+                    "label": "일반 상승장 (SPY >= 20MA -> 기본 슬롯 8%/4% + 10MA 관리)",
+                    "spy_close": s_close,
+                    "sma20": s_20,
+                    "sma50": s_50,
+                    "t1_pct": 0.08,
+                    "t2_pct": 0.04,
+                    "t1_mult": 1.0,
+                    "t2_mult": 0.5,
+                    "trail_ma_days": 10,
+                    "max_hold_days": 12,
+                }
+            _v40_get_spy_regime._cache = {"ts": now_ts, "data": res}
+            return res
+    except Exception:
+        pass
+    return default_res
+
+
 def _v31_init_catalyst_filter():
+    import builtins as _bi
     import json as _cj
     import os as _co
     import sys as _cs
     from datetime import datetime as _cdt, timedelta as _ctd, timezone as _ctz
+
+    _bi.v40_get_spy_regime = _v40_get_spy_regime
 
     _KST = _ctz(_ctd(hours=9))
     _NOTES_PATH = _co.path.join("paper_logs", "catalyst_notes.json")
@@ -56,34 +136,44 @@ def _v31_init_catalyst_filter():
             _save_notes(notes)
             print(f"[수동 설정 해제 완료] {tkr} (자동 재료 강도 평가로 복귀)")
 
+        reg = _v40_get_spy_regime(force_refresh=True)
+        t1_usd = round(1350.0 * reg["t1_pct"], 2)
+        t2_usd = round(1350.0 * reg["t2_pct"], 2)
+
         import catalyst_scorer as _csc
         scores = _csc.evaluate_all_candidates(use_live_yf=True, force_refresh=True)
         t1_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_1"], key=lambda x: -x["score"])
         t2_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_2"], key=lambda x: -x["score"])
-        print("\n=== [V3.5 차등 진입 감시 목록: TIER_1(100% 슬롯 $108) + TIER_2(50% 슬롯 $54)] ===")
+
+        print(f"\n=== [V4.0-Pure 시장 레짐: {reg['label']}] ===")
+        if reg["spy_close"] > 0:
+            print(f"    SPY: ${reg['spy_close']:.2f} | 20MA: ${reg['sma20']:.2f} | 50MA: ${reg['sma50']:.2f} | 잔여트레일링: {reg['trail_ma_days']}MA (최대 {reg['max_hold_days']}일)")
+        print(f"=== [V4.0-Pure 감시 목록: TIER_1(${t1_usd:.2f}, {reg['t1_pct']*100:.1f}%) + TIER_2(${t2_usd:.2f}, {reg['t2_pct']*100:.1f}%)] ===")
         for r in t1_list:
-            print(f" - [TIER_1 | 100% 슬롯 $108] {r['ticker']:<6} | {r['summary']}")
+            print(f" - [TIER_1 | ${t1_usd:>6.2f}] {r['ticker']:<6} | {r['summary']}")
         for r in t2_list:
-            print(f" - [TIER_2 |  50% 슬롯  $54] {r['ticker']:<6} | {r['summary']}")
+            print(f" - [TIER_2 | ${t2_usd:>6.2f}] {r['ticker']:<6} | {r['summary']}")
         if not t1_list and not t2_list:
-            print(" - 감시 통과 종목 없음 (NOISE 전량 차단)")
+            print(" - 감시 통과 종목 없음 (NOISE/피인수 전량 차단)")
         _cs.exit(0)
 
     _orig_json_load = _cj.load
     _announced = {"done": False}
     _in_eval = {"active": False}
 
-    def _scale_item_slot(item: dict, scale: float, tier_tag: str) -> None:
-        item["slot_scale"] = scale
+    def _apply_v40_item_params(item: dict, mult: float, tier_tag: str, reg: dict) -> None:
+        item["slot_scale"] = mult
         item["catalyst_tier"] = tier_tag
-        if scale >= 0.999:
-            return
-        for k in list(item.keys()):
-            lk = k.lower()
-            v = item.get(k)
-            if isinstance(v, (int, float)) and v > 0:
-                if any(tok in lk for tok in ("share", "qty", "alloc", "budget", "slot_usd", "order_usd", "invest", "size_usd")):
-                    item[k] = round(float(v) * scale, 4)
+        item["market_regime"] = reg["regime"]
+        item["trail_ma_days"] = reg["trail_ma_days"]
+        item["max_hold_days"] = reg["max_hold_days"]
+        if abs(mult - 1.0) > 1e-6:
+            for k in list(item.keys()):
+                lk = k.lower()
+                v = item.get(k)
+                if isinstance(v, (int, float)) and v > 0:
+                    if any(tok in lk for tok in ("share", "qty", "alloc", "budget", "slot_usd", "order_usd", "invest", "size_usd")):
+                        item[k] = round(float(v) * mult, 4)
 
     def _filtered_json_load(fp, *args, **kwargs):
         data = _orig_json_load(fp, *args, **kwargs)
@@ -103,6 +193,10 @@ def _v31_init_catalyst_filter():
         if not scores:
             return data
 
+        reg = _v40_get_spy_regime(force_refresh=False)
+        t1_usd = round(1350.0 * reg["t1_pct"], 2)
+        t2_usd = round(1350.0 * reg["t2_pct"], 2)
+
         total_cnt = 0
         t1_tickers = []
         t2_tickers = []
@@ -115,13 +209,13 @@ def _v31_init_catalyst_filter():
                     sc = scores.get(t, {})
                     tier = sc.get("tier")
                     if tier == "TIER_1":
-                        _scale_item_slot(item, 1.0, "TIER_1")
-                        item["catalyst_headline"] = f"[100%슬롯] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        _apply_v40_item_params(item, reg["t1_mult"], "TIER_1", reg)
+                        item["catalyst_headline"] = f"[TIER_1 ${t1_usd:.0f}|{reg['trail_ma_days']}MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t1_tickers.append(t)
                     elif tier == "TIER_2":
-                        _scale_item_slot(item, 0.5, "TIER_2")
-                        item["catalyst_headline"] = f"[50%축소슬롯] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        _apply_v40_item_params(item, reg["t2_mult"], "TIER_2", reg)
+                        item["catalyst_headline"] = f"[TIER_2 ${t2_usd:.0f}|{reg['trail_ma_days']}MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t2_tickers.append(t)
             data = filtered
@@ -129,16 +223,17 @@ def _v31_init_catalyst_filter():
         if not _announced["done"]:
             _announced["done"] = True
             skipped_cnt = max(0, total_cnt - len(t1_tickers) - len(t2_tickers))
+            print(f"[V4.0-Pure 레짐 판정] {reg['label']}")
             print(
-                f"[V3.5 차등 진입 필터] 전체 {total_cnt}종목 중 TIER_1(100%슬롯 $108) {len(t1_tickers)}종목 + "
-                f"TIER_2(50%슬롯 $54) {len(t2_tickers)}종목 감시 (NOISE {skipped_cnt}종목 차단)"
+                f"[V4.0-Pure 차등 감시] 전체 {total_cnt}종목 중 TIER_1(${t1_usd:.2f}) {len(t1_tickers)}종목 + "
+                f"TIER_2(${t2_usd:.2f}) {len(t2_tickers)}종목 감시 (NOISE/피인수 {skipped_cnt}종목 차단)"
             )
             for t in t1_tickers:
                 sc = scores.get(t, {})
-                print(f"   * [TIER_1 | 100% 슬롯] {t:<6} | {sc.get('summary', '')}")
+                print(f"   * [TIER_1 | ${t1_usd:>6.2f}] {t:<6} | {sc.get('summary', '')}")
             for t in t2_tickers:
                 sc = scores.get(t, {})
-                print(f"   * [TIER_2 |  50% 슬롯] {t:<6} | {sc.get('summary', '')}")
+                print(f"   * [TIER_2 | ${t2_usd:>6.2f}] {t:<6} | {sc.get('summary', '')}")
         return data
 
     _cj.load = _filtered_json_load
