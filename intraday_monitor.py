@@ -59,17 +59,31 @@ def _v31_init_catalyst_filter():
         import catalyst_scorer as _csc
         scores = _csc.evaluate_all_candidates(use_live_yf=True, force_refresh=True)
         t1_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_1"], key=lambda x: -x["score"])
-        print("\n=== [V3.3 자동 재료 강도 필터 통과 종목 (TIER_1: 70점 이상)] ===")
-        if not t1_list:
-            print(" - TIER_1 통과 종목 없음 (실시간 일반 돌파 알림 100% 차단 상태)")
-        else:
-            for r in t1_list:
-                print(f" - {r['ticker']:<6} | {r['summary']} | {r['headline']}")
+        t2_list = sorted([v for v in scores.values() if v.get("tier") == "TIER_2"], key=lambda x: -x["score"])
+        print("\n=== [V3.5 차등 진입 감시 목록: TIER_1(100% 슬롯 $108) + TIER_2(50% 슬롯 $54)] ===")
+        for r in t1_list:
+            print(f" - [TIER_1 | 100% 슬롯 $108] {r['ticker']:<6} | {r['summary']}")
+        for r in t2_list:
+            print(f" - [TIER_2 |  50% 슬롯  $54] {r['ticker']:<6} | {r['summary']}")
+        if not t1_list and not t2_list:
+            print(" - 감시 통과 종목 없음 (NOISE 전량 차단)")
         _cs.exit(0)
 
     _orig_json_load = _cj.load
     _announced = {"done": False}
     _in_eval = {"active": False}
+
+    def _scale_item_slot(item: dict, scale: float, tier_tag: str) -> None:
+        item["slot_scale"] = scale
+        item["catalyst_tier"] = tier_tag
+        if scale >= 0.999:
+            return
+        for k in list(item.keys()):
+            lk = k.lower()
+            v = item.get(k)
+            if isinstance(v, (int, float)) and v > 0:
+                if any(tok in lk for tok in ("share", "qty", "alloc", "budget", "slot_usd", "order_usd", "invest", "size_usd")):
+                    item[k] = round(float(v) * scale, 4)
 
     def _filtered_json_load(fp, *args, **kwargs):
         data = _orig_json_load(fp, *args, **kwargs)
@@ -90,7 +104,8 @@ def _v31_init_catalyst_filter():
             return data
 
         total_cnt = 0
-        kept_tickers = []
+        t1_tickers = []
+        t2_tickers = []
         if isinstance(data, list):
             total_cnt = len(data)
             filtered = []
@@ -98,19 +113,32 @@ def _v31_init_catalyst_filter():
                 if isinstance(item, dict):
                     t = str(item.get("ticker", item.get("symbol", ""))).upper()
                     sc = scores.get(t, {})
-                    if sc.get("tier") == "TIER_1":
-                        item["catalyst_headline"] = f"{sc.get('summary', '')} | {sc.get('headline', '')}"
+                    tier = sc.get("tier")
+                    if tier == "TIER_1":
+                        _scale_item_slot(item, 1.0, "TIER_1")
+                        item["catalyst_headline"] = f"[100%슬롯] {sc.get('summary', '')} | {sc.get('headline', '')}"
                         filtered.append(item)
-                        kept_tickers.append(t)
+                        t1_tickers.append(t)
+                    elif tier == "TIER_2":
+                        _scale_item_slot(item, 0.5, "TIER_2")
+                        item["catalyst_headline"] = f"[50%축소슬롯] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        filtered.append(item)
+                        t2_tickers.append(t)
             data = filtered
 
         if not _announced["done"]:
             _announced["done"] = True
-            skipped_cnt = max(0, total_cnt - len(kept_tickers))
-            print(f"[V3.3 자동 재료 강도 필터] 전체 {total_cnt}종목 중 TIER_1(70점+) {len(kept_tickers)}종목만 실시간 감시 (TIER_2/노이즈 {skipped_cnt}종목 자동 제외)")
-            for t in kept_tickers:
+            skipped_cnt = max(0, total_cnt - len(t1_tickers) - len(t2_tickers))
+            print(
+                f"[V3.5 차등 진입 필터] 전체 {total_cnt}종목 중 TIER_1(100%슬롯 $108) {len(t1_tickers)}종목 + "
+                f"TIER_2(50%슬롯 $54) {len(t2_tickers)}종목 감시 (NOISE {skipped_cnt}종목 차단)"
+            )
+            for t in t1_tickers:
                 sc = scores.get(t, {})
-                print(f"   * [{t}] {sc.get('summary', '')} -> {sc.get('headline', '')}")
+                print(f"   * [TIER_1 | 100% 슬롯] {t:<6} | {sc.get('summary', '')}")
+            for t in t2_tickers:
+                sc = scores.get(t, {})
+                print(f"   * [TIER_2 |  50% 슬롯] {t:<6} | {sc.get('summary', '')}")
         return data
 
     _cj.load = _filtered_json_load

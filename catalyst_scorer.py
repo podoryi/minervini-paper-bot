@@ -5,8 +5,8 @@ Minervini V3.3 재료 강도(Catalyst Strength) & 신선도 자동 평가 엔진
 - active_watchlist.json 전체 후보의 최신 뉴스(yfinance)와 펀더멘털 메타데이터를 결합해
   [이벤트 강도 x 신선도 감쇠 + 펀더멘털 시너지 - SEO 노이즈] 공식으로 0~100점 채점합니다.
 - TIER_1 (70점 이상): 실시간 돌파 감시 자동 승인
-- TIER_2 (45~69점) : 보조 관찰군 (기본 실시간 알림 제외)
-- NOISE  (45점 미만): SEO 기사 및 재료 소멸 종목 자동 차단
+- TIER_2 (50~69점) : 보조 관찰군 (기본 실시간 알림 제외)
+- NOISE  (50점 미만): SEO 기사 및 재료 소멸 종목 자동 차단
 """
 
 import argparse
@@ -32,7 +32,7 @@ MANUAL_PATH = os.path.join(LOG_DIR, "catalyst_notes.json")
 ARCHETYPES_PATH = "minervini_archetypes.json"
 
 TIER1_THRESHOLD = 70.0
-TIER2_THRESHOLD = 45.0
+TIER2_THRESHOLD = 50.0
 
 # 자동 생성 SEO/시황 요약 기사 판별 정규식
 SEO_NOISE_PATTERNS = [
@@ -56,6 +56,11 @@ SEO_NOISE_PATTERNS = [
     r"what does it mean for the stock",
 ]
 SEO_RE = re.compile("|".join(SEO_NOISE_PATTERNS), re.IGNORECASE)
+
+BUYOUT_TARGET_RE = re.compile(
+    r"\b(?:agrees to be acquired|to be acquired by|all-cash buyout|buyout agreement|tender offer to acquire|going[- ]private transaction)\b",
+    re.IGNORECASE,
+)
 
 # 하드 카탈리스트 키워드 규칙 (우선순위 순)
 EVENT_RULES = [
@@ -151,6 +156,15 @@ def _score_headline(title: str, pub_dt: datetime | None, now_utc: datetime) -> d
     age_days = None
     if pub_dt is not None:
         age_days = max(0.0, (now_utc - pub_dt).total_seconds() / 86400.0)
+
+    if BUYOUT_TARGET_RE.search(title):
+        return {
+            "score": -100.0,
+            "event_tag": "BUYOUT_CAPPED",
+            "age_days": age_days,
+            "fresh_tag": "피인수상방제한제외",
+            "title": title,
+        }
 
     base_pts = 0.0
     event_tag = "일반공시/뉴스"
