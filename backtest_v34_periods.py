@@ -304,6 +304,28 @@ def simulate_trades(
     }
 
 
+def calc_spy_benchmark(spy_df: pd.DataFrame, lookback_bars: int) -> dict:
+    sub = spy_df.iloc[-min(lookback_bars, len(spy_df)) :]
+    if len(sub) < 2:
+        return {"trades": 1, "win_rate": 0.0, "pf": 0.0, "avg_ret": 0.0, "tot_usd": 0.0, "cum_pct": 0.0, "mdd_pct": 0.0}
+    start_px = float(sub["Close"].iloc[0])
+    end_px = float(sub["Close"].iloc[-1])
+    cum_pct = (end_px - start_px) / start_px * 100.0
+    tot_usd = INITIAL_CAPITAL * (cum_pct / 100.0)
+    closes = sub["Close"].astype(float)
+    dd_series = (closes - closes.cummax()) / closes.cummax() * 100.0
+    mdd_pct = float(dd_series.min())
+    return {
+        "trades": 1,
+        "win_rate": 100.0 if cum_pct > 0 else 0.0,
+        "pf": 99.9 if cum_pct > 0 else 0.0,
+        "avg_ret": cum_pct,
+        "tot_usd": tot_usd,
+        "cum_pct": cum_pct,
+        "mdd_pct": mdd_pct,
+    }
+
+
 def main():
     all_tickers, tier1_set, tier2_set, noise_set = load_universe()
     active_v35_set = tier1_set | tier2_set
@@ -369,6 +391,8 @@ def main():
             use_spy_gate=False, use_pead_base=False, min_rvol=1.20, max_chase_pct=5.0,
             slot_scale_map=None,
         )
+        # 5) 동일 기간 SPY 단순보유(Buy & Hold) 벤치마크
+        r_spy = calc_spy_benchmark(spy_df, bars)
 
         print(f"\n▶ {p_label}  [{d_start} ~ {d_end}]")
         print(f" {'전략 구분':<36} | {'진입수':>5} | {'승률':>7} | {'PF':>5} | {'건당평균':>8} | {'누적손익($)':>10} | {'계좌수익률':>9} | {'MDD':>7}")
@@ -378,6 +402,7 @@ def main():
             ("② V3.5 차등가드 (20종목 $108/$54)", r2),
             ("③ 필터 미적용 (20종목 균등 $108)", r3),
             ("④ V3.5 제외군 (NOISE 차단목록)", r4),
+            ("⑤ 벤치마크: SPY 단순보유 ($1,350)", r_spy),
         ]:
             pf_str = "INF" if r["pf"] >= 90 else f"{r['pf']:.2f}"
             print(
