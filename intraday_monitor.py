@@ -717,14 +717,24 @@ def _v3_print(*args, **kwargs):
     _sep = kwargs.get("sep", " ")
     _msg = _sep.join(str(_a) for _a in args)
 
-    # 자기 자신의 V3 요약 출력은 패스스루
-    if "[V3.0" in _msg or "[Engine B" in _msg or "signals_audit.csv" in _msg:
+    # 자기 자신의 V3 요약 출력 및 정보성 카드·헤더 줄은 패스스루
+    _stripped = _msg.lstrip()
+    if (
+        "[V3.0" in _msg
+        or "[Engine B" in _msg
+        or "signals_audit.csv" in _msg
+        or "[INIT]" in _msg
+        or "[어닝제외]" in _msg
+        or _stripped.startswith(("=== 감시종목", "요약:", "촉매:", "주문사이징", "펀더멘털", "촉매헤드라인:"))
+        or re.match(r"^\[\d{2}\]\s+[A-Z]", _stripped)
+        or re.match(r"^\[\d{2}:\d{2}:\d{2}\s+KST\s*\|", _stripped)
+    ):
         _v3_orig_print(*args, **kwargs)
         return
 
     _is_signal = any(
         _kw in _msg
-        for _kw in ("돌파", "포착", "매수", "진입", "추격", "BREAKOUT", "PIVOT", "BUY", "SIGNAL", "ENTRY")
+        for _kw in ("★ [진입 신호 카드]", "★ [진입가능]", "☆ [거래대기]", "· [돌파임박]", "BREAKOUT", "PIVOT")
     )
     if _is_signal:
         _st = _v3_refresh_market_gate(force=False)
@@ -744,6 +754,10 @@ def _v3_print(*args, **kwargs):
             _a_status = "ALLOWED"
 
         _tkr, _px, _pv, _gp, _rv = _v3_extract_fields(_clean_msg)
+        _BAD_TKRS = {"UNKNOWN", "SEPA", "TIER", "RSI", "VCP", "FDA", "SPY", "EMA", "SMA", "MA", "KST", "ET", "BEAR", "BULL", "CAUTION", "NOISE"}
+        if not _tkr or _tkr in _BAD_TKRS or not re.fullmatch(r"[A-Z]{1,5}(?:-[A-Z])?", _tkr):
+            _v3_orig_print(*args, **kwargs)
+            return
         _final_msg = f"{_clean_msg} {' '.join(_extra_tags)}"
         _v3_append_audit(
             "ENGINE_A_BREAKOUT", _tkr, _a_status, " ".join(_extra_tags),
@@ -889,6 +903,27 @@ def sync_regime_alloc_pct() -> tuple[str, float]:
 
     globals()["ALLOC_PCT"] = pct
     return regime, pct
+
+
+def _get_v41_slot_pct(meta: dict | None, regime: str, fallback_pct: float | None = None) -> tuple[str, float]:
+    """V4.1-SEPA 촉매 등급(TIER_1 / TIER_2) 및 레짐별 차등 슬롯 비중 반환"""
+    m = meta if isinstance(meta, dict) else {}
+    tier = str(m.get("catalyst_tier") or "").upper().strip()
+    if not tier:
+        blob = f"{m.get('catalyst_eval_summary', '')} {m.get('catalyst_headline', '')}".upper()
+        if "TIER_2" in blob:
+            tier = "TIER_2"
+        elif "NOISE" in blob:
+            tier = "NOISE"
+        else:
+            tier = "TIER_1"
+
+    is_strong_bull = str(regime).upper() == "BULL"
+    if tier == "NOISE":
+        return "NOISE", 0.0
+    if tier == "TIER_2":
+        return "TIER_2", (0.075 if is_strong_bull else 0.04)
+    return "TIER_1", (0.15 if is_strong_bull else 0.08)
 
 
 def calc_position_sizing(
@@ -1063,9 +1098,12 @@ def _print_watchlist_cards(
         if isinstance(watchlist, dict)
         else (watchlist if isinstance(watchlist, list) else [])
     )
+    is_sb = str(regime).upper() == "BULL"
+    t1_usd = equity * (0.15 if is_sb else 0.08)
+    t2_usd = equity * (0.075 if is_sb else 0.04)
     print(
         f"\n=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 "
-        f"(계좌 ${equity:,.2f} | 레짐 {regime} {use_pct*100:.0f}% [${equity*use_pct:,.2f}] | 소수점 4자리) ===\n"
+        f"(계좌 ${equity:,.2f} | 레짐 {regime} | V4.1슬롯 TIER_1 ${t1_usd:,.2f} / TIER_2 ${t2_usd:,.2f} | 소수점 4자리) ===\n"
     )
     for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):
@@ -1073,7 +1111,8 @@ def _print_watchlist_cards(
         ticker = item.get("ticker", "-")
         pivot = float(item.get("pivot_price") or 0.0)
         raw_stop = item.get("suggested_stop") or item.get("stop_price")
-        shares, invested, stop_px = calc_position_sizing(pivot, equity, raw_stop, use_pct)
+        _, item_pct = _get_v41_slot_pct(item, regime, use_pct)
+        shares, invested, stop_px = calc_position_sizing(pivot, equity, raw_stop, item_pct)
         stop_pct = ((stop_px - pivot) / pivot * 100.0) if pivot > 0 else -STOP_LOSS_PCT * 100.0
         badge, summary, headline = _get_meta_fields(item)
         print(
@@ -1190,7 +1229,8 @@ def run_monitor(interval_sec: int = 60) -> None:
                                 entry_alerted.add(ticker)
                                 print(f"[{now_kst} KST] [어닝제외] {ticker} 피벗 돌파했으나 어닝 D-{d_earn} 임박으로 진입 보류")
                             continue
-                        shares, invested, stop_px = calc_position_sizing(price, equity, raw_stop, alloc_pct)
+                        _, item_pct = _get_v41_slot_pct(meta, regime, alloc_pct)
+                        shares, invested, stop_px = calc_position_sizing(price, equity, raw_stop, item_pct)
                         ready_entries.append((ticker, price, pivot, diff_pct, vol, raw_vol_pct, est_vol_pct, shares, invested, stop_px))
                         if ticker not in entry_alerted:
                             entry_alerted.add(ticker)
