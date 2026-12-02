@@ -369,6 +369,29 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
     broker.save_engine_positions(engine)
     broker.log_daily_equity(regime)
 
+    # 장 마감 정산 직후 일일 복기 및 촉매 사후 백테스트 리포트 자동 저장
+    try:
+        import subprocess, sys
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        for script_name in ("daily_review.py", "audit_backtest.py"):
+            script_path = os.path.join(base_dir, script_name)
+            if os.path.exists(script_path):
+                res = subprocess.run(
+                    [sys.executable, "-u", script_path, "--save"],
+                    cwd=base_dir,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=90,
+                )
+                if res.returncode == 0:
+                    print(f"[마감보고] {script_name} --save 자동 저장 완료 ({today_str})")
+                else:
+                    print(f"[마감보고 경고] {script_name} 종료코드={res.returncode}: {res.stderr.strip()[:200]}")
+    except Exception as e:
+        print(f"[마감보고 오류] 자동 리포트 생성 중 예외: {e}")
+
 
 if __name__ == "__main__":
     cfg = TradingConfig()
