@@ -102,6 +102,12 @@ EVENT_RULES = [
         30.0,
         re.compile(r"\b(?:beats? (?:q[1-4] )?(?:earnings|estimates|eps|revenue)|tops (?:q[1-4] )?estimates|earnings surprise)\b", re.I),
     ),
+    # B-Tier (+25점): 분기 실적 기반 애널리스트 목표가 상향 (Fair Value SEO 오차단 방지)
+    (
+        "B-Tier(실적기반목표가상향)",
+        25.0,
+        re.compile(r"\b(?:q[1-4][- ]driven|after q[1-4]|earnings[- ]driven)\b.*\b(?:target increase|price target|target raised|target hike|upgrade)\b", re.I),
+    ),
 ]
 
 
@@ -385,12 +391,56 @@ def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = Fals
         fund_bonus, fund_tags = _calc_fundamental_synergy(item)
         arch_bonus, arch_sim, arch_label = _match_minervini_archetype(item, best["event_tag"])
 
+        fsum = str(item.get("fund_summary") or "")
+        rs_val = float(item.get("rs_score") or 0.0)
+        m_rev = re.search(r"매출YoY:([+-]?\d+(?:\.\d+)?)%", fsum)
+        rev_yoy = float(m_rev.group(1)) if m_rev else 0.0
+        m_eps = re.search(r"이익YoY:([+-]?\d+(?:\.\d+)?)%", fsum)
+        eps_yoy = float(m_eps.group(1)) if m_eps else 0.0
+        has_strong_pead = (
+            ("PEAD갭+" in fsum)
+            and (rev_yoy >= 25.0)
+            and (("이익YoY:흑자전환" in fsum) or (eps_yoy >= 50.0))
+        )
+
+        pead_floor_applied = False
         if best["score"] < 0:
-            raw_total = 0.0
+            if best["event_tag"] == "SEO_NOISE" and has_strong_pead:
+                raw_total = 63.0 if rs_val >= 98.0 else 58.0
+                pead_floor_applied = True
+            else:
+                raw_total = 0.0
         else:
             raw_total = min(100.0, best["score"] + fund_bonus + arch_bonus)
+            if has_strong_pead and raw_total < 58.0:
+                raw_total = 63.0 if rs_val >= 98.0 else 58.0
+                pead_floor_applied = True
 
-        if raw_total >= TIER1_THRESHOLD:
+        # 어닝 임박(D-0 ~ D-7) 리스크 차단 안전장치
+        earn_imminent_days = None
+        m_ed = re.search(r"어닝D-(\d+)", fsum)
+        if m_ed and int(m_ed.group(1)) <= 7:
+            earn_imminent_days = int(m_ed.group(1))
+        else:
+            ed_cache_path = os.path.join(LOG_DIR, "earnings_dates_cache.json")
+            if os.path.exists(ed_cache_path):
+                try:
+                    with open(ed_cache_path, "r", encoding="utf-8-sig") as ef:
+                        ed_map = json.load(ef)
+                    today_kst_d = datetime.now(KST).date()
+                    for d_str in ed_map.get(tkr, []) or []:
+                        d_obj = datetime.strptime(str(d_str)[:10], "%Y-%m-%d").date()
+                        diff_d = (d_obj - today_kst_d).days
+                        if 0 <= diff_d <= 7:
+                            earn_imminent_days = diff_d
+                            break
+                except Exception:
+                    pass
+
+        if earn_imminent_days is not None:
+            raw_total = 0.0
+            tier = "NOISE"
+        elif raw_total >= TIER1_THRESHOLD:
             tier = "TIER_1"
         elif raw_total >= TIER2_THRESHOLD:
             tier = "TIER_2"
@@ -398,6 +448,10 @@ def evaluate_all_candidates(use_live_yf: bool = True, force_refresh: bool = Fals
             tier = "NOISE"
 
         f_tag_str = ", ".join(fund_tags) if fund_tags else "펀더멘털보너스없음"
+        if pead_floor_applied:
+            f_tag_str += ", 고성장PEAD하한보장(TIER_2)"
+        if earn_imminent_days is not None:
+            f_tag_str += f", 어닝임박차단(D-{earn_imminent_days})"
         arch_str = f" | 미너비니DNA: {arch_label}" if arch_sim > 0 else ""
         summary = f"[{tier} {raw_total:.0f}점] {best['event_tag']} · {best['fresh_tag']}{arch_str} | {f_tag_str}"
 
