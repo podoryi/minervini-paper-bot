@@ -717,6 +717,7 @@ def _v3_print(*args, **kwargs):
     _sep = kwargs.get("sep", " ")
     _msg = _sep.join(str(_a) for _a in args)
 
+    import re as _v3_re_mod
     # 자기 자신의 V3 요약 출력 및 정보성 카드·헤더 줄은 패스스루
     _stripped = _msg.lstrip()
     if (
@@ -726,8 +727,8 @@ def _v3_print(*args, **kwargs):
         or "[INIT]" in _msg
         or "[어닝제외]" in _msg
         or _stripped.startswith(("=== 감시종목", "요약:", "촉매:", "주문사이징", "펀더멘털", "촉매헤드라인:"))
-        or re.match(r"^\[\d{2}\]\s+[A-Z]", _stripped)
-        or re.match(r"^\[\d{2}:\d{2}:\d{2}\s+KST\s*\|", _stripped)
+        or _v3_re_mod.match(r"^\[\d{2}\]\s+[A-Z]", _stripped)
+        or _v3_re_mod.match(r"^\[\d{2}:\d{2}:\d{2}\s+KST\s*\|", _stripped)
     ):
         _v3_orig_print(*args, **kwargs)
         return
@@ -755,7 +756,7 @@ def _v3_print(*args, **kwargs):
 
         _tkr, _px, _pv, _gp, _rv = _v3_extract_fields(_clean_msg)
         _BAD_TKRS = {"UNKNOWN", "SEPA", "TIER", "RSI", "VCP", "FDA", "SPY", "EMA", "SMA", "MA", "KST", "ET", "BEAR", "BULL", "CAUTION", "NOISE"}
-        if not _tkr or _tkr in _BAD_TKRS or not re.fullmatch(r"[A-Z]{1,5}(?:-[A-Z])?", _tkr):
+        if not _tkr or _tkr in _BAD_TKRS or not _v3_re_mod.fullmatch(r"[A-Z]{1,5}(?:-[A-Z])?", _tkr):
             _v3_orig_print(*args, **kwargs)
             return
         _final_msg = f"{_clean_msg} {' '.join(_extra_tags)}"
