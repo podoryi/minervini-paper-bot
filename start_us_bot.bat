@@ -24,5 +24,6 @@ echo [4/5-END] %DATE% %TIME% exit=%MON_EXIT% >> "%LOG_FILE%"
 echo [5/5] daily_review and audit_backtest >> "%LOG_FILE%"
 "%PY_EXE%" -u daily_review.py --save >> "%LOG_FILE%" 2>&1
 if exist "audit_backtest.py" "%PY_EXE%" -u audit_backtest.py --save >> "%LOG_FILE%" 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match 'minervini_bot.*main\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" >> "%LOG_FILE%" 2>&1
 echo [END] %DATE% %TIME% Finished exit=%MON_EXIT% >> "%LOG_FILE%"
 exit /b %MON_EXIT%

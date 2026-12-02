@@ -1233,6 +1233,14 @@ def run_monitor(interval_sec: int = 60) -> None:
         for t, p, pv, dp, evp in sorted(near_pivots, key=lambda x: x[3], reverse=True):
             print(f"  · [돌파임박] {t:<5} ${p:7.2f} / 피벗 ${pv:7.2f} ({dp:+.2f}%) | 예상거래량 {evp:4.0f}%")
 
+        from zoneinfo import ZoneInfo
+        us_now = datetime.now(ZoneInfo("America/New_York"))
+        us_min = us_now.hour * 60 + us_now.minute
+        close_min = (13 * 60 + 2) if is_early else (16 * 60 + 2)
+        if us_now.weekday() >= 5 or us_min >= close_min:
+            print(f"[{now_kst} KST | ET {us_now.strftime('%H:%M')}] 미국 정규장 폐장 확인 -> 장중 감시를 종료하고 일일 마감 리포트로 전환합니다.")
+            break
+
         time.sleep(interval_sec)
 
 
