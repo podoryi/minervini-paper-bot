@@ -510,19 +510,35 @@ def evaluate_catalyst_with_llm(ticker: str, headlines: List[str]) -> str:
             "[유형: 반복업사이클/실적서프라이즈/인허가수주/일회성 | 가이던스: 상향/유지/하향/언급없음] 핵심근거 25자 이내"
         )
 
+        import random as _random
+        import time as _time
+
         last_err = ""
-        for model_id in candidates[:8]:
-            try:
-                resp = client.models.generate_content(model=model_id, contents=prompt)
-                text = (resp.text or "").strip().replace("\n", " ")
-                if text:
-                    _CACHED_GEMINI_MODEL = model_id
-                    return text[:110]
-            except Exception as model_err:
-                last_err = str(model_err).splitlines()[0][:70]
-                if any(code in last_err for code in ("404", "NOT_FOUND", "429", "RESOURCE_EXHAUSTED")):
-                    continue
-                break
+        retry_codes = ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "500", "504", "OVERLOADED")
+        skip_codes = ("404", "NOT_FOUND")
+
+        for idx, model_id in enumerate(candidates[:8]):
+            max_attempts = 3 if idx == 0 else 2  # 주력 모델 2초 간격 2회 재시도, 백업 모델 1회 재시도
+            for attempt in range(max_attempts):
+                try:
+                    resp = client.models.generate_content(model=model_id, contents=prompt)
+                    text = (resp.text or "").strip().replace("\n", " ")
+                    if text:
+                        _CACHED_GEMINI_MODEL = model_id
+                        _time.sleep(0.35)
+                        return text[:110]
+                except Exception as model_err:
+                    raw_err = str(model_err)
+                    last_err = raw_err.splitlines()[0][:70]
+                    upper_err = raw_err.upper()
+                    if any(code in upper_err for code in skip_codes):
+                        break  # 미지원 모델명은 즉시 다음 백업 모델로 전환
+                    if any(code in upper_err for code in retry_codes):
+                        if attempt < max_attempts - 1:
+                            _time.sleep(2.0 + _random.uniform(0.1, 0.35))
+                            continue
+                        break  # 현재 모델 재시도 소진 시 다음 백업 모델로 폴백
+                    break
 
         return f"LLM 판정 생략({last_err or '응답없음'})"
     except Exception as e:
