@@ -102,6 +102,8 @@ class MockUSBroker:
                 tranche=int(info.get("tranche", 1)),
                 highest_price=float(info.get("highest_price", info["avg_price"])),
                 partial_sold=bool(info.get("partial_sold", False)),
+                be_armed=bool(info.get("be_armed", False)),
+                eight_week_hold=bool(info.get("eight_week_hold", False)),
                 last_counted_date=info.get("last_counted_date", ""),
             )
 
@@ -116,8 +118,10 @@ class MockUSBroker:
                 "days_held": pos.days_held,
                 "tranche": pos.tranche,
                 "highest_price": pos.highest_price,
-                "partial_sold": pos.partial_sold,
-                "last_counted_date": pos.last_counted_date,
+                "partial_sold": bool(getattr(pos, "partial_sold", False)),
+                "be_armed": bool(getattr(pos, "be_armed", False)),
+                "eight_week_hold": bool(getattr(pos, "eight_week_hold", False)),
+                "last_counted_date": getattr(pos, "last_counted_date", ""),
             }
         for ticker in list(self.holdings.keys()):
             if ticker not in engine.positions:
