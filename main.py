@@ -165,6 +165,113 @@ def load_us_market_data_fast(tickers: list, cfg: TradingConfig, held_tickers: li
     return universe_data, index_df
 
 
+def calc_vcp_metrics(df, lookback: int = 55) -> dict:
+    """마크 미너비니 VCP 정량 지표(T1-T2-T3 수축 깊이 및 5일 거래량 고갈 VDU) 산출"""
+    import numpy as _np
+    import pandas as _pd
+
+    if df is None or len(df) < 35:
+        return {"pass_vcp": False, "vcp_score": 0, "reason": "INSUFFICIENT_BARS"}
+
+    sub = df.tail(lookback).copy()
+    if isinstance(sub.columns, _pd.MultiIndex):
+        sub.columns = sub.columns.get_level_values(0)
+
+    n = len(sub)
+    splits = [
+        sub.iloc[: int(n * 0.45)],
+        sub.iloc[int(n * 0.45) : int(n * 0.78)],
+        sub.iloc[int(n * 0.78) :],
+    ]
+
+    contractions = []
+    for seg in splits:
+        seg_high = float(seg["High"].max())
+        high_pos = int(_np.argmax(seg["High"].values))
+        after_high = seg.iloc[high_pos:]
+        seg_low = float(after_high["Low"].min()) if len(after_high) > 0 else float(seg["Low"].min())
+        depth_pct = round(max(0.0, (seg_high - seg_low) / seg_high * 100.0), 2) if seg_high > 0 else 0.0
+        contractions.append(depth_pct)
+
+    t1, t2, t3 = contractions[0], contractions[1], contractions[2]
+    strict_cascade = (t1 > t2 > t3) and (t1 >= 6.0)
+    right_tight = (t3 <= max(8.0, t1 * 0.55)) and (t3 <= t2 + 1.5)
+
+    vol_50 = float(sub["Volume"].tail(50).mean())
+    vol_5 = float(sub["Volume"].tail(5).mean())
+    vdu_ratio = round(vol_5 / vol_50, 3) if vol_50 > 0 else 1.0
+
+    recent_5 = sub.tail(5)
+    tightness_pct = round(float(((recent_5["High"] - recent_5["Low"]) / recent_5["Close"] * 100.0).mean()), 2)
+    handle_pivot = round(float(splits[2]["High"].max()), 2)
+
+    score = 0
+    if strict_cascade:
+        score += 35
+    elif right_tight:
+        score += 22
+
+    if t3 <= 5.0:
+        score += 25
+    elif t3 <= 8.0:
+        score += 18
+    elif t3 <= 12.0:
+        score += 8
+
+    if vdu_ratio <= 0.45:
+        score += 25
+    elif vdu_ratio <= 0.65:
+        score += 18
+    elif vdu_ratio <= 0.85:
+        score += 10
+
+    if tightness_pct <= 2.5:
+        score += 15
+    elif tightness_pct <= 3.5:
+        score += 8
+
+    if t3 > 12.0:
+        passed = False
+        reason = f"LOOSE_HANDLE({t3:.1f}%)"
+    elif vdu_ratio > 1.15:
+        passed = False
+        reason = f"NO_VOLUME_DRYUP(VDU={vdu_ratio:.2f})"
+    else:
+        passed = score >= 45
+        reason = "PASS_VCP" if passed else f"LOW_VCP_SCORE({score})"
+
+    return {
+        "contractions": contractions,
+        "last_depth_pct": t3,
+        "vdu_ratio": vdu_ratio,
+        "tightness_pct": tightness_pct,
+        "handle_pivot": handle_pivot,
+        "vcp_score": score,
+        "pass_vcp": passed,
+        "reason": reason,
+    }
+
+
+def _apply_v42_vcp_filter(signals: list, universe_data: dict) -> list:
+    """스크리닝 통과 후보군에 V4.2-VCP 수축·거래량 고갈 정량 필터 적용"""
+    verified = []
+    for s in signals:
+        df = universe_data.get(getattr(s, "ticker", ""))
+        m = calc_vcp_metrics(df, lookback=55)
+        if not m["pass_vcp"]:
+            print(
+                f"[V4.2-VCP 차단] {s.ticker:<6} | 수축:{m['contractions']} | "
+                f"VDU:{m['vdu_ratio']:.2f} | 사유:{m['reason']}"
+            )
+            continue
+        if hasattr(s, "contractions"):
+            s.contractions = m["contractions"]
+        if hasattr(s, "fund_summary") and "VCP:" not in str(s.fund_summary):
+            s.fund_summary = f"{s.fund_summary} | VCP:{m['vcp_score']}점(VDU:{m['vdu_ratio']:.2f})"
+        verified.append(s)
+    return verified
+
+
 def run_daily_screening(
     screener: MinerviniScreener,
     engine: ExecutionEngine,
@@ -202,6 +309,7 @@ def run_daily_screening(
     )
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
+    signals = _apply_v42_vcp_filter(signals, universe_data)
     engine.load_watchlist(signals)
     broker.log_watchlist_snapshot(signals, screener.cfg.market_regime)
     try:
