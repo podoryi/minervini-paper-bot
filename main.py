@@ -253,23 +253,15 @@ def calc_vcp_metrics(df, lookback: int = 55) -> dict:
 
 
 def _apply_v42_vcp_filter(signals: list, universe_data: dict) -> list:
-    """스크리닝 통과 후보군에 V4.2-VCP 수축·거래량 고갈 정량 필터 적용"""
-    verified = []
+    """스크리닝 통과 후보군에 VCP 수축·VDU 지표를 참고용 태그로 부착 (V4.1-SEPA 수익률 보존을 위해 진입 차단 미적용)"""
     for s in signals:
         df = universe_data.get(getattr(s, "ticker", ""))
         m = calc_vcp_metrics(df, lookback=55)
-        if not m["pass_vcp"]:
-            print(
-                f"[V4.2-VCP 차단] {s.ticker:<6} | 수축:{m['contractions']} | "
-                f"VDU:{m['vdu_ratio']:.2f} | 사유:{m['reason']}"
-            )
-            continue
-        if hasattr(s, "contractions"):
+        if m.get("contractions"):
             s.contractions = m["contractions"]
         if hasattr(s, "fund_summary") and "VCP:" not in str(s.fund_summary):
-            s.fund_summary = f"{s.fund_summary} | VCP:{m['vcp_score']}점(VDU:{m['vdu_ratio']:.2f})"
-        verified.append(s)
-    return verified
+            s.fund_summary = f"{s.fund_summary} | VCP:{m.get('vcp_score', 0)}점(VDU:{m.get('vdu_ratio', 0.0):.2f})"
+    return signals
 
 
 def run_daily_screening(
