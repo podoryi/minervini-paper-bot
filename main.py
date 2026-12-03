@@ -393,7 +393,23 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
         print(f"[마감보고 오류] 자동 리포트 생성 중 예외: {e}")
 
 
+def _enable_windows_keep_awake() -> None:
+    """미국장 가동 중 Windows 유휴 시스템 절전 진입 차단 (화면 꺼짐은 허용)"""
+    if os.name != "nt":
+        return
+    try:
+        import atexit, ctypes
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        atexit.register(lambda: ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS))
+        print("[전원관리] Windows 장중 시스템 절전 차단(Keep-Awake) 활성화 완료")
+    except Exception as e:
+        print(f"[전원관리 경고] 절전 차단 설정 실패: {e}")
+
+
 if __name__ == "__main__":
+    _enable_windows_keep_awake()
     cfg = TradingConfig()
     broker = MockUSBroker(initial_cash=INITIAL_CASH_USD)
     screener = MinerviniScreener(cfg)
@@ -426,8 +442,8 @@ if __name__ == "__main__":
 
         # 2. 미국 장 마감 10분 전 (조기폐장일 12:50 ET / 일반일 15:50 ET) 청산 체크 및 일별 계좌 스냅샷 기록
         close_check_reached = (
-            (is_early and us_now.hour == 12 and us_now.minute >= 50)
-            or (not is_early and us_now.hour == 15 and us_now.minute >= 50)
+            (is_early and (us_now.hour > 12 or (us_now.hour == 12 and us_now.minute >= 50)))
+            or (not is_early and (us_now.hour > 15 or (us_now.hour == 15 and us_now.minute >= 50)))
         )
         if close_check_reached and last_close_check_date != today_str:
             run_closing_check(engine, broker, cfg.market_regime)
