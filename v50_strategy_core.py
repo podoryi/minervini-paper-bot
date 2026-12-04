@@ -371,7 +371,7 @@ def ensure_cash_from_sgov(
 # [V5.1_PRO 전략 고도화 확장 모듈]
 # 1) 동일 섹터 최대 2종목 제한 & 실적 발표(Earnings) D-3 ~ D+0 신규 진입 차단
 # 2) +40% 이상 클라이맥스(Exhaustion) 50% 분할 익절 + 잔여분 50MA 홀딩
-# 3) IBD 팔로스루 데이(FTD) 4% 파일럿 슬롯
+# 3) IBD 팔로스루 데이(FTD) 6% 파일럿 슬롯
 # 4) BEAR 2거래일 유예 버퍼 (단, 첫 파킹은 즉시 실행)
 # ==============================================================================
 import json as _v51_json
@@ -382,7 +382,7 @@ V51_SECTOR_MAX = 2
 V51_EARNINGS_BLACKOUT_DAYS = 3
 V51_CLIMAX_GAIN_PCT = 0.40
 V51_CLIMAX_RVOL = 2.50
-V51_FTD_SLOT_PCT = 0.04
+V51_FTD_SLOT_PCT = 0.06
 _V51_META_CACHE_PATH = _v51_os.path.join("data_cache", "v51_meta_cache.json")
 
 
