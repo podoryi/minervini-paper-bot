@@ -201,3 +201,144 @@ def resolve_effective_v50_regime(
         pass
 
     return "STRONG_BULL" if base == "BULL" else ("NORMAL_BULL" if base == "CAUTION" else "BEAR")
+
+
+def get_sgov_live_price(broker=None) -> float:
+    """SGOV 실시간/직전 단가 조회 (실패 시 안전 기본값 $100.40 반환)."""
+    if broker is not None:
+        try:
+            lp = getattr(broker, "last_prices", {}) or {}
+            if float(lp.get("SGOV") or 0) > 50.0:
+                return float(lp["SGOV"])
+        except Exception:
+            pass
+    try:
+        import yfinance as yf
+        df = yf.download("SGOV", period="5d", interval="1d", progress=False, auto_adjust=False)
+        if hasattr(df.columns, "levels"):
+            df.columns = df.columns.get_level_values(0)
+        c = float(df["Close"].dropna().iloc[-1])
+        if c > 50.0:
+            return c
+    except Exception:
+        pass
+    return 100.40
+
+
+
+def _build_sgov_position(pos_cls, fill_px: float, shares: float):
+    import dataclasses
+    from datetime import datetime
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    preset = {
+        "ticker": "SGOV",
+        "entry_date": today_str,
+        "last_counted_date": today_str,
+        "avg_price": float(fill_px),
+        "entry_price": float(fill_px),
+        "pivot_price": float(fill_px),
+        "shares": float(shares),
+        "qty": float(shares),
+        "stop_price": 0.0,
+        "highest_price": float(fill_px),
+        "is_legacy_v41": False,
+        "be_armed": False,
+        "partial_sold": False,
+        "eight_week_hold": False,
+        "days_held": 0,
+        "tranche": 1,
+    }
+    kw = {}
+    for f in dataclasses.fields(pos_cls):
+        if f.name in preset:
+            kw[f.name] = preset[f.name]
+        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+            kw[f.name] = 0 if f.type in (int, "int") else (0.0 if f.type in (float, "float") else (False if f.type in (bool, "bool") else ""))
+    return pos_cls(**kw)
+
+
+def auto_park_sgov_if_bear(
+    broker,
+    engine=None,
+    cfg_regime: str = "BEAR",
+    cash_buffer: float = 5.0,
+    min_park_usd: float = 20.0,
+) -> float:
+    """
+    [V5.0_RAW BEAR_SGOV_PARK]
+    BEAR 레짐일 때 유휴 현금(cash_buffer 제외)을 SGOV ETF로 자동 매수 파킹.
+    반환값: 신규 매수한 SGOV 수량 (매수 없으면 0.0)
+    """
+    eff_reg = resolve_effective_v50_regime(cfg_regime)
+    if eff_reg != "BEAR":
+        return 0.0
+
+    cash = float(getattr(broker, "cash", 0.0) or 0.0)
+    investable = cash - float(cash_buffer)
+    if investable < float(min_park_usd):
+        return 0.0
+
+    sgov_px = get_sgov_live_price(broker)
+    if sgov_px <= 0:
+        return 0.0
+
+    shares = round(investable / sgov_px, 4)
+    if shares <= 0:
+        return 0.0
+
+    fill_px = broker.buy_market("SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px)
+    if fill_px and fill_px > 0 and engine is not None:
+        try:
+            from execution_engine import Position
+            from datetime import datetime
+            if "SGOV" in engine.positions:
+                pos = engine.positions["SGOV"]
+                tot_sh = pos.shares + shares
+                pos.avg_price = (pos.avg_price * pos.shares + fill_px * shares) / tot_sh
+                pos.shares = round(tot_sh, 4)
+            else:
+                engine.positions["SGOV"] = _build_sgov_position(Position, fill_px, shares)
+            if hasattr(broker, "save_engine_positions"):
+                broker.save_engine_positions(engine)
+        except Exception:
+            pass
+    return shares
+
+
+def ensure_cash_from_sgov(
+    broker,
+    engine=None,
+    required_usd: float = 0.0,
+    unpark_buffer: float = 2.0,
+) -> float:
+    """
+    [V5.0_RAW BULL_SGOV_UNPARK]
+    주도주 신규 매수 직전 가용 현금이 required_usd보다 부족할 경우,
+    부족분(+unpark_buffer)만큼 SGOV 보유분을 부분 매도하여 현금을 확보.
+    """
+    cash = float(getattr(broker, "cash", 0.0) or 0.0)
+    shortfall = float(required_usd) - cash
+    if shortfall <= 0:
+        return cash
+
+    sgov_pos = engine.positions.get("SGOV") if (engine is not None and hasattr(engine, "positions")) else None
+    if sgov_pos is None or float(getattr(sgov_pos, "shares", 0.0)) <= 0:
+        return cash
+
+    sgov_px = get_sgov_live_price(broker)
+    need_usd = shortfall + float(unpark_buffer)
+    sell_shares = min(float(sgov_pos.shares), round(need_usd / sgov_px, 4))
+    if sell_shares <= 0:
+        return cash
+
+    fill_px = broker.sell_market("SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px)
+    if fill_px and fill_px > 0:
+        rem = round(float(sgov_pos.shares) - sell_shares, 4)
+        if rem <= 0.0001:
+            engine.positions.pop("SGOV", None)
+        else:
+            sgov_pos.shares = rem
+        if hasattr(broker, "save_engine_positions"):
+            broker.save_engine_positions(engine)
+
+    return float(getattr(broker, "cash", cash))

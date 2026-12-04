@@ -1,4 +1,4 @@
-from v50_strategy_core import determine_v50_spy_regime
+from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear
 
 def _load_local_dotenv() -> None:
     import os as _os
@@ -346,6 +346,7 @@ def run_daily_screening(
 
 
 def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe_data: dict):
+    auto_park_sgov_if_bear(broker, engine, cfg_regime=getattr(engine.cfg, 'market_regime', 'BEAR'))
     us_now = datetime.now(US_TZ)
     today_str = us_now.strftime("%Y-%m-%d")
 
@@ -497,6 +498,7 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
     except Exception as e:
         print(f"[마감보고 오류] 자동 리포트 생성 중 예외: {e}")
 
+    auto_park_sgov_if_bear(broker, engine, cfg_regime=regime)
 
 def _enable_windows_keep_awake() -> None:
     """미국장 가동 중 Windows 유휴 시스템 절전 진입 차단 (화면 꺼짐은 허용)"""

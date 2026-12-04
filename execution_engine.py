@@ -1,4 +1,4 @@
-from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime
+from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime, ensure_cash_from_sgov
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List
@@ -74,6 +74,8 @@ class ExecutionEngine:
         prev_high5: float,
         now: datetime,
     ):
+        if ticker == 'SGOV':
+            return
         equity = self.broker.get_total_equity()
 
         # ================= [A] 보유 포지션 장중 V4.1-SEPA 관리 =================
@@ -180,6 +182,8 @@ class ExecutionEngine:
                             del self.watchlist[ticker]
 
     def on_market_close_check(self, ticker: str, daily_df: pd.DataFrame, now: datetime):
+        if ticker == 'SGOV':
+            return
         if ticker not in self.positions or len(daily_df) < 25:
             return
 
