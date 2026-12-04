@@ -1,3 +1,4 @@
+from v50_strategy_core import determine_v50_spy_regime
 
 def _load_local_dotenv() -> None:
     import os as _os
@@ -284,12 +285,16 @@ def run_daily_screening(
         broker.update_price(t, float(df["Close"].iloc[-1]))
 
     spy_close = float(index_df["Close"].iloc[-1])
+    spy_sma20 = float(index_df["Close"].rolling(20).mean().iloc[-1])
+    spy_sma20_prev3 = float(index_df["Close"].iloc[-23:-3].mean()) if len(index_df) >= 23 else spy_sma20
+    spy_sma20_slope3d = spy_sma20 - spy_sma20_prev3
     spy_sma50 = float(index_df["Close"].rolling(50).mean().iloc[-1])
     spy_sma200 = float(index_df["Close"].rolling(200).mean().iloc[-1])
 
-    if spy_close < spy_sma200:
+    v50_reg = determine_v50_spy_regime(spy_close, spy_sma20, spy_sma50, spy_sma20_slope3d)
+    if spy_close < spy_sma200 or v50_reg == "BEAR":
         screener.cfg.market_regime = "BEAR"
-    elif spy_close < spy_sma50:
+    elif v50_reg == "NORMAL_BULL":
         screener.cfg.market_regime = "CAUTION"
     else:
         screener.cfg.market_regime = "BULL"

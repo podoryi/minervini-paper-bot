@@ -1,3 +1,5 @@
+import json
+import os
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -148,3 +150,54 @@ def evaluate_v50_exit_action(
         "breakeven_locked": new_be,
         "eight_week_hold": new_8w,
     }
+
+def determine_v50_spy_regime(
+    spy_close: float,
+    spy_sma20: float,
+    spy_sma50: float,
+    spy_sma20_slope: float = 0.0,
+) -> str:
+    """
+    백테스트(V5.0_RAW)와 100% 동일한 SPY 레짐 판정기:
+      - STRONG_BULL : SPY > 20MA > 50MA 이고 20MA 기울기 > 0
+      - NORMAL_BULL : SPY >= 20MA 이고 20MA 기울기 >= 0
+      - BEAR        : SPY < 20MA 또는 20MA 기울기 < 0 (즉시 신규차단 + 1R 미달 SGOV 대피)
+    """
+    if spy_close <= 0 or spy_sma20 <= 0:
+        return "BEAR"
+    if spy_close < spy_sma20 or spy_sma20_slope < 0:
+        return "BEAR"
+    if spy_sma50 > 0 and spy_close > spy_sma20 > spy_sma50 and spy_sma20_slope > 0:
+        return "STRONG_BULL"
+    return "NORMAL_BULL"
+
+
+def resolve_effective_v50_regime(
+    cfg_regime: str = "BEAR",
+    regime_json_path: str = "paper_logs/market_regime.json",
+) -> str:
+    """
+    메모리상의 cfg.market_regime과 intraday_monitor가 갱신한 market_regime.json을
+    교차 검증하여 실시간 V5.0 레짐(STRONG_BULL / NORMAL_BULL / BEAR)을 반환.
+    """
+    base = str(cfg_regime or "BEAR").upper()
+    if base == "BEAR":
+        return "BEAR"
+
+    try:
+        if os.path.exists(regime_json_path):
+            with open(regime_json_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            file_reg = str(data.get("regime", "")).upper()
+            if file_reg == "BEAR":
+                return "BEAR"
+            s_close = float(data.get("spy_close") or 0.0)
+            s_ma20 = float(data.get("spy_sma20") or 0.0)
+            s_ma50 = float(data.get("spy_sma50") or 0.0)
+            s_slope = float(data.get("spy_sma20_slope3d") or 0.0)
+            if s_close > 0 and s_ma20 > 0:
+                return determine_v50_spy_regime(s_close, s_ma20, s_ma50, s_slope)
+    except Exception:
+        pass
+
+    return "STRONG_BULL" if base == "BULL" else ("NORMAL_BULL" if base == "CAUTION" else "BEAR")

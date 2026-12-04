@@ -1,4 +1,4 @@
-from v50_strategy_core import V50_CFG, evaluate_v50_exit_action
+from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List
@@ -114,6 +114,12 @@ class ExecutionEngine:
                         pos.stop_price = max(pos.stop_price, sepa_1r_stop)
                 return
 
+            # [V5.0_RAW] 장중 SPY 20MA 이탈(BEAR) 동기화: 비레거시 1R 미달 포지션 즉시 SGOV 대피
+            eff_regime_tick = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+            if eff_regime_tick == 'BEAR' and not getattr(pos, 'is_legacy_v41', False) and not pos.be_armed:
+                self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
+                return
+
             # 3) 1R(+5.5%) 도달 시 본절(+0.3%) 잠금 활성화
             if not pos.be_armed and gain_pct >= V50_CFG.breakeven_trigger_pct:
                 self._arm_breakeven_if_needed(pos)
@@ -225,7 +231,8 @@ class ExecutionEngine:
         # 2. 20MA 종가 이탈 트레일링 (8주 보유 룰 발동 종목은 40거래일 이전 단기 흔들림 무시)
         can_trail_exit = (not pos.eight_week_hold) or (pos.days_held >= 40)
         # [V5.0_RAW] SPY BEAR 전환 시 신규(비레거시) 1R 미달 포지션 즉시 SGOV 대피 / 1R+는 20MA 타이트 방어
-        if getattr(self.cfg, 'market_regime', 'BEAR') == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
+        eff_regime_eod = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+        if eff_regime_eod == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
             if not pos.be_armed:
                 self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
                 return

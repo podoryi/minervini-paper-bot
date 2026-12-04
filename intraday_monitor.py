@@ -1,3 +1,4 @@
+from v50_strategy_core import determine_v50_spy_regime
 
 # === [V3.1 CATALYST-ONLY FILTER & CLI] ===
 V41_SEPA_RULES = {
@@ -652,6 +653,7 @@ def _v3_refresh_market_gate(force=False):
             "spy_close": _c1,
             "spy_prev": _c0,
             "spy_sma5": _sma5,
+            "regime": determine_v50_spy_regime(_c1, _sma20, _sma50, _slope20),
             "spy_sma20": _sma20,
             "spy_sma20_slope3d": _slope20,
             "spy_sma50": _sma50,
