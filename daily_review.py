@@ -308,17 +308,42 @@ def build_report(target_session: str = "") -> tuple[str, str]:
 
     # [1] 계좌 및 포지션 스냅샷
     cash = state["cash"]
-    pos_map = state["positions"]
-    invested = sum(
+    pos_map = state.get("positions") or state.get("holdings") or {}
+    last_prices = state.get("last_prices") or {}
+    if not pos_map or not last_prices:
+        _ps_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "paper_logs", "paper_state.json")
+        if os.path.exists(_ps_path):
+            try:
+                with open(_ps_path, "r", encoding="utf-8") as _f:
+                    _raw_ps = json.load(_f)
+                if not pos_map:
+                    pos_map = _raw_ps.get("holdings") or _raw_ps.get("positions") or {}
+                if not last_prices:
+                    last_prices = _raw_ps.get("last_prices") or {}
+            except Exception:
+                pass
+    cost_basis = sum(
         float(p.get("shares", p.get("qty", 0)) or 0.0)
         * float(p.get("avg_price", p.get("entry_price", 0)) or 0.0)
         for p in pos_map.values()
     )
+    invested = sum(
+        float(p.get("shares", p.get("qty", 0)) or 0.0)
+        * float(
+            last_prices.get(tkr)
+            or p.get("current_price")
+            or p.get("avg_price", p.get("entry_price", 0))
+            or 0.0
+        )
+        for tkr, p in pos_map.items()
+    )
+    unrealized_pnl = invested - cost_basis
+    unrealized_pct = (unrealized_pnl / cost_basis * 100.0) if cost_basis > 0 else 0.0
     est_total = cash + invested
     cash_pct = (cash / est_total * 100.0) if est_total > 0 else 100.0
     lines.append("\n[1] 계좌 및 V4.1-SEPA 레짐별 슬롯 배분 현황 (paper_state.json)")
     lines.append(
-        f" - 현금(SGOV 대기): ${cash:,.2f} ({cash_pct:.1f}%) | 평가투자금: ${invested:,.2f} | 추정총액: ${est_total:,.2f}"
+        f" - 현금(SGOV 대기): ${cash:,.2f} ({cash_pct:.1f}%) | 평가투자금: ${invested:,.2f} (매입 ${cost_basis:,.2f}, {unrealized_pnl:+,.2f}$ / {unrealized_pct:+.2f}%) | 추정총액: ${est_total:,.2f}"
     )
     lines.append(f" - V4.1-SEPA 레짐 : {reg_info['title']} | 보유 종목 수: {len(pos_map)}개")
     lines.append(f" - 레짐 배정 슬롯  : {reg_info['active_desc']}")
