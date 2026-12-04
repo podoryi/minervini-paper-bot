@@ -326,23 +326,41 @@ def ensure_cash_from_sgov(
     if shortfall <= 0:
         return cash
 
+    if hasattr(broker, "_load_state"):
+        try:
+            broker._load_state()
+        except Exception:
+            pass
+    cash = float(getattr(broker, "cash", 0.0) or 0.0)
+    shortfall = float(required_usd) - cash
+    if shortfall <= 0:
+        return cash
+
     sgov_pos = engine.positions.get("SGOV") if (engine is not None and hasattr(engine, "positions")) else None
-    if sgov_pos is None or float(getattr(sgov_pos, "shares", 0.0)) <= 0:
+    brk_holdings = getattr(broker, "holdings", None)
+    brk_sgov = brk_holdings.get("SGOV") if isinstance(brk_holdings, dict) else None
+    avail_shares = 0.0
+    if sgov_pos is not None:
+        avail_shares = max(avail_shares, float(getattr(sgov_pos, "shares", 0.0) or 0.0))
+    if isinstance(brk_sgov, dict):
+        avail_shares = max(avail_shares, float(brk_sgov.get("shares", 0.0) or 0.0))
+    if avail_shares <= 0:
         return cash
 
     sgov_px = get_sgov_live_price(broker)
     need_usd = shortfall + float(unpark_buffer)
-    sell_shares = min(float(sgov_pos.shares), round(need_usd / sgov_px, 4))
+    sell_shares = min(avail_shares, round(need_usd / sgov_px, 4))
     if sell_shares <= 0:
         return cash
 
     fill_px = broker.sell_market("SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px)
     if fill_px and fill_px > 0:
-        rem = round(float(sgov_pos.shares) - sell_shares, 4)
-        if rem <= 0.0001:
-            engine.positions.pop("SGOV", None)
-        else:
-            sgov_pos.shares = rem
+        if sgov_pos is not None and engine is not None and hasattr(engine, "positions"):
+            rem = round(float(sgov_pos.shares) - sell_shares, 4)
+            if rem <= 0.0001:
+                engine.positions.pop("SGOV", None)
+            else:
+                sgov_pos.shares = rem
         if hasattr(broker, "save_engine_positions"):
             broker.save_engine_positions(engine)
 

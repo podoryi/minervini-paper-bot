@@ -107,6 +107,7 @@ class ExecutionEngine:
             ):
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
                 if add_qty > 0:
+                    ensure_cash_from_sgov(self.broker, self, required_usd=float(add_qty) * float(current_price) * 1.005)
                     fill_price = self.broker.buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT")
                     if fill_price > 0:
                         total_cost = (pos.avg_price * pos.shares) + (fill_price * add_qty)
@@ -176,6 +177,7 @@ class ExecutionEngine:
                 if check_v51_sector_and_earnings_guard(ticker, list(self.positions.keys()))[0] and self.risk_mgr.can_enter(ticker, now, len(self.positions)):
                     trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
                     if trial_qty > 0:
+                        ensure_cash_from_sgov(self.broker, self, required_usd=float(trial_qty) * float(current_price) * 1.005)
                         fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")
                         if fill_price > 0:
                             sepa_stop = round(fill_price * 0.945, 4)
