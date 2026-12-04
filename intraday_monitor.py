@@ -426,6 +426,9 @@ def v32_evaluate_breakout_gate(
                 "BLOCKED_CHASE_OVER_2.5PCT",
                 f"{tkr} 추격금지 차단: 현재가 ${px:.2f} (피벗 ${piv:.2f} 대비 +{ext_pct:.2f}% > 상한 +2.50% [${max_px:.2f}])",
             )
+        _v51_sig_ok, _v51_sig_msg = _check_v51_intraday_guard(ticker, locals().get('broker'), locals().get('engine'), locals().get('state'))
+        if not _v51_sig_ok and 'block_reason' in locals() and not locals()['block_reason']:
+            block_reason = f'섹터/어닝차단:{_v51_sig_msg}'
     else:
         ext_pct = 0.0
 
