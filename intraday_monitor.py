@@ -1,3 +1,4 @@
+from v50_strategy_core import check_v51_sector_and_earnings_guard, get_v51_effective_slot_pct
 from v50_strategy_core import determine_v50_spy_regime
 
 # === [V3.1 CATALYST-ONLY FILTER & CLI] ===

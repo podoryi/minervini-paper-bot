@@ -342,3 +342,178 @@ def ensure_cash_from_sgov(
             broker.save_engine_positions(engine)
 
     return float(getattr(broker, "cash", cash))
+
+
+# ==============================================================================
+# [V5.1_PRO 전략 고도화 확장 모듈]
+# 1) 동일 섹터 최대 2종목 제한 & 실적 발표(Earnings) D-3 ~ D+0 신규 진입 차단
+# 2) +40% 이상 클라이맥스(Exhaustion) 50% 분할 익절 + 잔여분 50MA 홀딩
+# 3) IBD 팔로스루 데이(FTD) 4% 파일럿 슬롯
+# 4) BEAR 2거래일 유예 버퍼 (단, 첫 파킹은 즉시 실행)
+# ==============================================================================
+import json as _v51_json
+import os as _v51_os
+from datetime import datetime as _v51_dt, timezone as _v51_tz
+
+V51_SECTOR_MAX = 2
+V51_EARNINGS_BLACKOUT_DAYS = 3
+V51_CLIMAX_GAIN_PCT = 0.40
+V51_CLIMAX_RVOL = 2.50
+V51_FTD_SLOT_PCT = 0.04
+_V51_META_CACHE_PATH = _v51_os.path.join("data_cache", "v51_meta_cache.json")
+
+
+def _load_v51_meta_cache() -> dict:
+    if _v51_os.path.exists(_V51_META_CACHE_PATH):
+        try:
+            with open(_V51_META_CACHE_PATH, encoding="utf-8") as f:
+                return _v51_json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _save_v51_meta_cache(cache: dict) -> None:
+    try:
+        _v51_os.makedirs(_v51_os.path.dirname(_V51_META_CACHE_PATH), exist_ok=True)
+        with open(_V51_META_CACHE_PATH, "w", encoding="utf-8") as f:
+            _v51_json.dump(cache, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def get_ticker_sector_and_earnings_days(ticker: str) -> tuple[str, int | None]:
+    """종목의 섹터와 다음 실적 발표일까지 남은 일수(D-day)를 조회·캐싱한다."""
+    tkr = str(ticker).upper().strip()
+    if tkr in ("SPY", "SGOV"):
+        return ("ETF", None)
+
+    today_str = _v51_dt.now(_v51_tz.utc).strftime("%Y-%m-%d")
+    cache = _load_v51_meta_cache()
+    ent = cache.get(tkr, {})
+    if ent.get("updated") == today_str:
+        return (ent.get("sector", "Unknown"), ent.get("days_to_earnings"))
+
+    sector = ent.get("sector", "Unknown")
+    days_to_earn = None
+    try:
+        import yfinance as yf
+        tk_obj = yf.Ticker(tkr)
+        if sector == "Unknown":
+            info = getattr(tk_obj, "info", {}) or {}
+            sector = str(info.get("sector") or "Unknown")
+        cal = getattr(tk_obj, "calendar", None)
+        earn_dt = None
+        if isinstance(cal, dict) and "Earnings Date" in cal and cal["Earnings Date"]:
+            earn_dt = cal["Earnings Date"][0]
+        elif hasattr(cal, "loc") and "Earnings Date" in cal.index:
+            earn_dt = cal.loc["Earnings Date"].iloc[0]
+        if earn_dt is not None:
+            e_date = _v51_dt.fromisoformat(str(earn_dt)[:10]).date()
+            now_date = _v51_dt.now(_v51_tz.utc).date()
+            days_to_earn = (e_date - now_date).days
+    except Exception:
+        pass
+
+    cache[tkr] = {"updated": today_str, "sector": sector, "days_to_earnings": days_to_earn}
+    _save_v51_meta_cache(cache)
+    return (sector, days_to_earn)
+
+
+def check_v51_sector_and_earnings_guard(
+    ticker: str,
+    held_tickers: list[str],
+    max_per_sector: int = V51_SECTOR_MAX,
+    blackout_days: int = V51_EARNINGS_BLACKOUT_DAYS,
+) -> tuple[bool, str]:
+    """동일 섹터 2종목 초과 여부와 실적 발표 3일 이내 여부를 검증한다."""
+    tkr = str(ticker).upper().strip()
+    sector, d_earn = get_ticker_sector_and_earnings_days(tkr)
+
+    if d_earn is not None and 0 <= d_earn <= blackout_days:
+        return (False, f"EARNINGS_BLACKOUT(D-{d_earn})")
+
+    if sector and sector != "Unknown":
+        same_cnt = 0
+        for h in held_tickers:
+            hu = str(h).upper().strip()
+            if hu in ("SGOV", tkr):
+                continue
+            h_sec, _ = get_ticker_sector_and_earnings_days(hu)
+            if h_sec == sector:
+                same_cnt += 1
+        if same_cnt >= max_per_sector:
+            return (False, f"SECTOR_CAP_REACHED({sector}:{same_cnt}/{max_per_sector})")
+
+    return (True, "OK")
+
+
+def check_v51_climax_partial_exit(
+    avg_price: float,
+    open_price: float,
+    close_price: float,
+    rvol: float,
+    already_trimmed: bool = False,
+) -> tuple[bool, str]:
+    """+40% 이상 급등 구간에서 RVOL 2.5배 이상 대량거래 음봉 출현 시 50% 분할 익절 신호를 반환한다."""
+    if already_trimmed or avg_price <= 0:
+        return (False, "")
+    gain_pct = (close_price / avg_price) - 1.0
+    is_red_candle = (close_price < open_price) if open_price > 0 else True
+    if gain_pct >= V51_CLIMAX_GAIN_PCT and is_red_candle and rvol >= V51_CLIMAX_RVOL:
+        return (True, f"CLIMAX_50PCT_TRIM(+{gain_pct*100:.1f}%,RVOL={rvol:.2f}x)")
+    return (False, "")
+
+
+def detect_v51_ftd_pilot(index_df) -> bool:
+    """BEAR 구간 중 최근 저점 이후 4~10거래일 내 +1.5% 이상 거래량 증가 상승(FTD) 여부를 판정한다."""
+    try:
+        if index_df is None or len(index_df) < 15:
+            return False
+        c = index_df["Close"].astype(float).iloc[-12:]
+        v = index_df["Volume"].astype(float).iloc[-12:]
+        low_pos = int(c.values.argmin())
+        days_since_low = (len(c) - 1) - low_pos
+        if not (4 <= days_since_low <= 10):
+            return False
+        day_ret = (float(c.iloc[-1]) / float(c.iloc[-2])) - 1.0
+        vol_up = float(v.iloc[-1]) > float(v.iloc[-2])
+        return (day_ret >= 0.015) and vol_up
+    except Exception:
+        return False
+
+
+def get_v51_effective_slot_pct(regime: str, index_df=None) -> float:
+    """레짐 및 FTD 선발대 조건에 따른 1회 진입 비중을 반환한다."""
+    reg = str(regime).upper().strip()
+    if reg == "STRONG_BULL":
+        return float(getattr(V50_CFG, "strong_bull_slot_pct", 0.12))
+    if reg == "NORMAL_BULL":
+        return float(getattr(V50_CFG, "normal_bull_slot_pct", 0.08))
+    if reg == "BEAR" and detect_v51_ftd_pilot(index_df):
+        return V51_FTD_SLOT_PCT
+    return 0.0
+
+
+def should_defer_sgov_parking(regime: str, cash: float, has_sgov: bool) -> bool:
+    """BEAR 전환 직후 2거래일 유예 버퍼를 적용하되, 초기 파킹(has_sgov=False)은 즉시 실행한다."""
+    if str(regime).upper().strip() != "BEAR":
+        return False
+    if not has_sgov and cash >= 100.0:
+        return False  # 첫 가동 초기 파킹은 지연 없이 즉시 실행
+    streak_file = _v51_os.path.join("paper_logs", "bear_streak.json")
+    today_str = _v51_dt.now(_v51_tz.utc).strftime("%Y-%m-%d")
+    state = {"last_date": "", "streak": 0}
+    if _v51_os.path.exists(streak_file):
+        try:
+            with open(streak_file, encoding="utf-8") as f:
+                state = _v51_json.load(f)
+        except Exception:
+            pass
+    if state.get("last_date") != today_str:
+        state["streak"] = int(state.get("streak", 0)) + 1
+        state["last_date"] = today_str
+        _v51_os.makedirs("paper_logs", exist_ok=True)
+        with open(streak_file, "w", encoding="utf-8") as f:
+            _v51_json.dump(state, f)
+    return state["streak"] < 2 and cash < 200.0

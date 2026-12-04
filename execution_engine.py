@@ -1,3 +1,4 @@
+from v50_strategy_core import check_v51_sector_and_earnings_guard, check_v51_climax_partial_exit
 from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime, ensure_cash_from_sgov
 from dataclasses import dataclass
 from datetime import datetime
@@ -131,6 +132,18 @@ class ExecutionEngine:
                 pos.eight_week_hold = True
                 self._arm_breakeven_if_needed(pos)
 
+            # 4.5) V5.1 +40% 이상 클라이맥스(RVOL 2.5x+) 50% 분할 익절
+            _c_hit, _c_msg = check_v51_climax_partial_exit(
+                pos.avg_price, float(locals().get("open_price", 0.0)), current_price,
+                (current_vol / vol_sma50) if vol_sma50 > 0 else 0.0, pos.partial_sold
+            )
+            if _c_hit:
+                _c_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
+                if _c_qty > 0 and self.broker.sell_market(ticker, _c_qty, reason=_c_msg) > 0:
+                    pos.shares = round(pos.shares - _c_qty, 4)
+                    pos.partial_sold = True
+                    pos.stop_price = max(pos.stop_price, round(pos.avg_price * 1.003, 4))
+
             # 5) 2R(+11.0%) 강세 속 50% 분할 익절 + 본절 잠금
             if V50_CFG.partial_2r_ratio > 0 and not pos.partial_sold and gain_pct >= 0.110:
                 sell_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
@@ -160,7 +173,7 @@ class ExecutionEngine:
                 sig.pivot_price < current_price <= max_buy_price
                 and projected_vol >= vol_sma50 * self.cfg.min_breakout_vol_ratio
             ):
-                if self.risk_mgr.can_enter(ticker, now, len(self.positions)):
+                if check_v51_sector_and_earnings_guard(ticker, list(self.positions.keys()))[0] and self.risk_mgr.can_enter(ticker, now, len(self.positions)):
                     trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
                     if trial_qty > 0:
                         fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")

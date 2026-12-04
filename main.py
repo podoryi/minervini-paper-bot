@@ -1,4 +1,4 @@
-from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear
+from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear, should_defer_sgov_parking, get_v51_effective_slot_pct
 
 def _load_local_dotenv() -> None:
     import os as _os
