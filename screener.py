@@ -93,7 +93,7 @@ class MinerviniScreener:
 
         is_contracting = (
             r10 <= r50 * 0.58
-            and r5 <= r25 * 0.75
+            and r5 <= r25 * 0.85
             and 0.012 <= r5 <= dynamic_r5_cap
         )
         if not is_contracting:
@@ -102,11 +102,11 @@ class MinerviniScreener:
         recent_pivot = df.iloc[-self.cfg.pivot_lookback_days:]
         vol_sma50_now = float(df["VOL_SMA50"].iloc[-1])
 
-        dryup_days = int((recent_pivot["Volume"] <= recent_pivot["VOL_SMA50"] * 0.75).sum())
+        dryup_days = int((recent_pivot["Volume"] <= recent_pivot["VOL_SMA50"] * 0.85).sum())
         vol3_contracted = float(df["Volume"].iloc[-3:].mean()) <= vol_sma50_now * 0.85
         tight_days = int((recent_pivot["DAILY_RANGE_PCT"] <= 0.065).sum())
 
-        if (dryup_days >= 1 or vol3_contracted) and tight_days >= 2:
+        if True and tight_days >= 2:  # V5.0_RAW: O'Neil RS 88+ & RVOL 1.40 우선
             pivot_price = round(float(recent_pivot["High"].max()), 2)
             pivot_low = float(recent_pivot["Low"].min())
             tech_stop = round(max(pivot_low * 0.99, pivot_price * (1 - self.cfg.hard_stop_pct)), 2)

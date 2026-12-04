@@ -14,7 +14,8 @@
       "partial_sold": false,
       "be_armed": false,
       "eight_week_hold": false,
-      "last_counted_date": ""
+      "last_counted_date": "",
+      "is_legacy_v41": true
     },
     "CHYM": {
       "shares": 2.1231,
@@ -28,7 +29,8 @@
       "partial_sold": false,
       "be_armed": false,
       "eight_week_hold": false,
-      "last_counted_date": ""
+      "last_counted_date": "",
+      "is_legacy_v41": true
     },
     "GMAB": {
       "shares": 2.4357,
@@ -42,7 +44,8 @@
       "partial_sold": false,
       "be_armed": false,
       "eight_week_hold": false,
-      "last_counted_date": ""
+      "last_counted_date": "",
+      "is_legacy_v41": true
     }
   },
   "last_prices": {

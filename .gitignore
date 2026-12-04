@@ -14,3 +14,8 @@ paper_logs/reviews/
 paper_logs/active_watchlist.json
 paper_logs/catalyst_notes.json
 paper_logs/catalyst_scores.json
+experiments/
+backups/
+paper_logs/*.pkl
+paper_logs/*.log
+paper_logs/*.bak_*

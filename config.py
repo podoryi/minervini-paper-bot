@@ -50,7 +50,7 @@ class TradingConfig:
     @property
     def hard_stop_pct(self) -> float:
         # V4.1-SEPA: 전 국면 초기 손절 1R = -5.5% 통일
-        return 0.055
+        return 0.075  # V5.0_RAW: -7.5% 고정 손절
 
     @property
     def stage1_trim_gain_pct(self) -> float:

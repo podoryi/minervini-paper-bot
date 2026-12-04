@@ -1,3 +1,4 @@
+from v50_strategy_core import V50_CFG, evaluate_v50_exit_action
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List
@@ -20,6 +21,7 @@ class Position:
     tranche: int = 1
     highest_price: float = 0.0
     partial_sold: bool = False
+    is_legacy_v41: bool = False
     last_counted_date: str = ""
     be_armed: bool = False
     eight_week_hold: bool = False
@@ -113,7 +115,7 @@ class ExecutionEngine:
                 return
 
             # 3) 1R(+5.5%) 도달 시 본절(+0.3%) 잠금 활성화
-            if not pos.be_armed and gain_pct >= 0.055:
+            if not pos.be_armed and gain_pct >= V50_CFG.breakeven_trigger_pct:
                 self._arm_breakeven_if_needed(pos)
 
             # 4) 미너비니 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보유
@@ -122,7 +124,7 @@ class ExecutionEngine:
                 self._arm_breakeven_if_needed(pos)
 
             # 5) 2R(+11.0%) 강세 속 50% 분할 익절 + 본절 잠금
-            if not pos.partial_sold and gain_pct >= 0.110:
+            if V50_CFG.partial_2r_ratio > 0 and not pos.partial_sold and gain_pct >= 0.110:
                 sell_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
                 if sell_qty > 0:
                     self.broker.sell_market(ticker, sell_qty, reason="2R익절")
@@ -184,6 +186,7 @@ class ExecutionEngine:
         curr = daily_df.iloc[-1]
         prev = daily_df.iloc[-2]
         sma20 = float(daily_df["Close"].rolling(20).mean().iloc[-1])
+        sma50 = float(daily_df["Close"].rolling(50).mean().iloc[-1]) if len(daily_df) >= 50 else sma20
         vol_sma50 = float(daily_df["Volume"].rolling(50).mean().iloc[-1]) if len(daily_df) >= 50 else float(daily_df["Volume"].mean())
 
         c_px = float(curr["Close"])
@@ -198,7 +201,7 @@ class ExecutionEngine:
         high_gain_pct = (h_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
 
         # 일중 고점 기준 1R 본절잠금 및 8주 보유 룰 동기화
-        if not pos.be_armed and high_gain_pct >= 0.055:
+        if not pos.be_armed and high_gain_pct >= V50_CFG.breakeven_trigger_pct:
             self._arm_breakeven_if_needed(pos)
         if not pos.eight_week_hold and pos.days_held <= 10 and high_gain_pct >= 0.15:
             pos.eight_week_hold = True
@@ -221,8 +224,17 @@ class ExecutionEngine:
 
         # 2. 20MA 종가 이탈 트레일링 (8주 보유 룰 발동 종목은 40거래일 이전 단기 흔들림 무시)
         can_trail_exit = (not pos.eight_week_hold) or (pos.days_held >= 40)
-        if can_trail_exit and (pos.partial_sold or pos.days_held >= 10):
+        # [V5.0_RAW] SPY BEAR 전환 시 신규(비레거시) 1R 미달 포지션 즉시 SGOV 대피 / 1R+는 20MA 타이트 방어
+        if getattr(self.cfg, 'market_regime', 'BEAR') == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
+            if not pos.be_armed:
+                self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
+                return
             if sma20 > 0 and c_px < sma20:
+                self.broker.sell_market(ticker, pos.shares, reason='BEAR_TIGHT_20MA_EXIT')
+                return
+        # [V5.0_RAW] 무익절 50MA 추세 트레일링 (진입 15거래일 유예 + 8주 룰 보호)
+        if can_trail_exit and pos.days_held >= V50_CFG.trail_50ma_grace_days:
+            if sma50 > 0 and c_px < sma50:
                 reason = self._build_exit_reason(pos, "20MA이탈")
                 self.broker.sell_market(ticker, pos.shares, reason=reason)
                 del self.positions[ticker]

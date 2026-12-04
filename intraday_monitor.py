@@ -146,7 +146,7 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
                     "spy_close": s_close,
                     "sma20": s_20,
                     "sma50": s_50,
-                    "t1_pct": 0.15,
+                    "t1_pct": 0.12,
                     "t2_pct": 0.075,
                     "t1_mult": 1.875,
                     "t2_mult": 0.9375,
@@ -807,7 +807,7 @@ KST_TZ = ZoneInfo("Asia/Seoul")
 ALERT_LOG_PATH = "paper_logs/intraday_breakouts.txt"
 VOL_MULTIPLIER_REQ = 1.50  # 진입 기준: 50일 평균 거래량 대비 150% 이상
 ALLOC_PCT = 0.10           # 종목당 계좌 비중 10%
-STOP_LOSS_PCT = 0.055      # V4.1-SEPA 손절 기준 -5.5% (1R)
+STOP_LOSS_PCT = 0.075      # V4.1-SEPA 손절 기준 -5.5% (1R)
 
 
 def load_dotenv_local(path: str = ".env") -> None:
@@ -924,7 +924,7 @@ def _get_v41_slot_pct(meta: dict | None, regime: str, fallback_pct: float | None
         return "NOISE", 0.0
     if tier == "TIER_2":
         return "TIER_2", (0.075 if is_strong_bull else 0.04)
-    return "TIER_1", (0.15 if is_strong_bull else 0.08)
+    return "TIER_1", (0.12 if is_strong_bull else 0.08)
 
 
 def calc_position_sizing(
