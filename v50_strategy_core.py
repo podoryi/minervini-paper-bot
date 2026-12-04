@@ -273,6 +273,11 @@ def auto_park_sgov_if_bear(
     if eff_reg != "BEAR":
         return 0.0
 
+    if hasattr(broker, "_load_state"):
+        try:
+            broker._load_state()
+        except Exception:
+            pass
     cash = float(getattr(broker, "cash", 0.0) or 0.0)
     investable = cash - float(cash_buffer)
     if investable < float(min_park_usd):
