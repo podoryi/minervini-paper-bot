@@ -1,8 +1,8 @@
 name: Minervini Daily Paper Trading
 
 on:
-  schedule:
-    - cron: '30 21 * * 1-5'
+  # schedule:
+  # - cron: '30 21 * * 1-5'
   workflow_dispatch:
 
 permissions:
