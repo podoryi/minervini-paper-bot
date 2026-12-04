@@ -321,12 +321,12 @@ def _v31_init_catalyst_filter():
                     tier = sc.get("tier")
                     if tier == "TIER_1":
                         _apply_v41_item_params(item, reg["t1_mult"], "TIER_1", reg)
-                        item["catalyst_headline"] = f"[TIER_1 ${t1_usd:.0f}|SEPA-2R/8W/20MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        item["catalyst_headline"] = f"[TIER_1 ${t1_usd:.0f}|SEPA-2R/8W/20MA] {_enrich_v51_summary_sector(locals().get('t') or locals().get('ticker') or locals().get('sym', ''), sc.get('summary', ''))} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t1_tickers.append(t)
                     elif tier == "TIER_2":
                         _apply_v41_item_params(item, reg["t2_mult"], "TIER_2", reg)
-                        item["catalyst_headline"] = f"[TIER_2 ${t2_usd:.0f}|SEPA-2R/8W/20MA] {sc.get('summary', '')} | {sc.get('headline', '')}"
+                        item["catalyst_headline"] = f"[TIER_2 ${t2_usd:.0f}|SEPA-2R/8W/20MA] {_enrich_v51_summary_sector(locals().get('t') or locals().get('ticker') or locals().get('sym', ''), sc.get('summary', ''))} | {sc.get('headline', '')}"
                         filtered.append(item)
                         t2_tickers.append(t)
             data = filtered
@@ -342,10 +342,10 @@ def _v31_init_catalyst_filter():
             )
             for t in t1_tickers:
                 sc = scores.get(t, {})
-                print(f"   * [TIER_1 | ${t1_usd:>6.2f}] {t:<6} | {sc.get('summary', '')}")
+                print(f"   * [TIER_1 | ${t1_usd:>6.2f}] {t:<6} | {_enrich_v51_summary_sector(locals().get('t') or locals().get('ticker') or locals().get('sym', ''), sc.get('summary', ''))}")
             for t in t2_tickers:
                 sc = scores.get(t, {})
-                print(f"   * [TIER_2 | ${t2_usd:>6.2f}] {t:<6} | {sc.get('summary', '')}")
+                print(f"   * [TIER_2 | ${t2_usd:>6.2f}] {t:<6} | {_enrich_v51_summary_sector(locals().get('t') or locals().get('ticker') or locals().get('sym', ''), sc.get('summary', ''))}")
         return data
 
     _cj.load = _filtered_json_load
@@ -497,6 +497,47 @@ import os as _v3_os
 import re as _v3_re
 import time as _v3_time
 from datetime import datetime as _v3_dt, timezone as _v3_tz, timedelta as _v3_td
+
+
+import re as _v51_re
+from v50_strategy_core import (
+    check_v51_sector_and_earnings_guard as _v51_entry_guard,
+    get_ticker_sector_and_earnings_days as _v51_get_meta,
+    get_v51_effective_slot_pct as _v51_slot_pct,
+)
+
+def _enrich_v51_summary_sector(ticker: str, summary: str) -> str:
+    if not summary:
+        return summary
+    sec, d_earn = _v51_get_meta(ticker)
+    out = str(summary)
+    if sec and sec != "Unknown":
+        out = _v51_re.sub(r"섹터\s*:\s*(Unknown|None|N/A|기타)", f"섹터:{sec}", out)
+    if d_earn is not None and 0 <= d_earn <= 3 and "어닝차단" not in out:
+        out += f" [어닝차단:D-{d_earn}]"
+    return out
+
+def _collect_v51_held_tickers(*objs) -> list[str]:
+    held = []
+    for obj in objs:
+        if obj is None:
+            continue
+        if isinstance(obj, dict):
+            held.extend(list(obj.keys()))
+            continue
+        for attr in ("holdings", "positions"):
+            mapping = getattr(obj, attr, None)
+            if isinstance(mapping, dict):
+                held.extend(list(mapping.keys()))
+    return list(dict.fromkeys(str(t).upper().strip() for t in held if t and str(t).upper().strip() != "SGOV"))
+
+def _check_v51_intraday_guard(ticker: str, *state_objs) -> tuple[bool, str]:
+    tkr = str(ticker).upper().strip()
+    if tkr in ("SGOV", "SPY"):
+        return (True, "OK")
+    held = _collect_v51_held_tickers(*state_objs)
+    return _v51_entry_guard(tkr, held)
+
 
 _v3_orig_print = _v3_builtins.print
 _V3_KST = _v3_tz(_v3_td(hours=9))
@@ -1123,6 +1164,7 @@ def _print_watchlist_cards(
             f"[{idx:02d}] {ticker:<5} | 피벗 ${pivot:7.2f} (손절 ${stop_px:7.2f}, {stop_pct:+.1f}%) "
             f"| {badge} | 매수 {shares:.4f}주(${invested:.2f})"
         )
+        summary = _enrich_v51_summary_sector(locals().get('t') or locals().get('ticker') or locals().get('sym', ''), summary)
         print(f"     요약: {summary}")
         print(f"     촉매: {headline}\n")
 
