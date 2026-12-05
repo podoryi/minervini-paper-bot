@@ -57,7 +57,7 @@ def sync_git_preserving_logs() -> None:
 
 def main() -> int:
     log("============================================================")
-    log("[START] Minervini V5.1_PRO US Bot Boot (UTF-8 Native)")
+    log("[START] Minervini V5.3_G-14_50MA_COMP_H08_P80 US Bot Boot (UTF-8 Native)")
     kill_stale_bot_processes()
 
     log("[1/5] 무충돌 Git 동기화 중 (로컬 paper_logs 원장 보존)...")
