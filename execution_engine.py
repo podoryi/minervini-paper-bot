@@ -322,7 +322,7 @@ class ExecutionEngine:
         proj_pct = (heat_usd + max(0.0, float(new_alloc_usd)) * 0.06) / tot_eq
         if proj_pct > 0.035 + 1e-9:
             return False, (
-                f"BLOCK_OPEN_HEAT_2_5PCT(현재 {(heat_usd/tot_eq)*100:.2f}%[{unprotected}종목] -> "
+                f"BLOCK_OPEN_HEAT_3_5PCT(현재 {(heat_usd/tot_eq)*100:.2f}%[{unprotected}종목] -> "
                 f"진입시 {proj_pct*100:.2f}% > 3.5%)"
             )
         return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= 3.5%)"

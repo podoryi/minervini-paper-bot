@@ -3,8 +3,8 @@ from v50_strategy_core import determine_v50_spy_regime
 
 # === [V3.1 CATALYST-ONLY FILTER & CLI] ===
 V41_SEPA_RULES = {
-    "stop_mult": 0.945,            # 초기 손절 -5.5% (1R)
-    "be_trigger_mult": 1.055,      # 1R(+5.5%) 도달 시 본절 잠금 발동
+    "stop_mult": 0.940,            # 초기 손절 -5.5% (1R)
+    "be_trigger_mult": 1.100,      # 1R(+5.5%) 도달 시 본절 잠금 발동
     "be_lock_mult": 1.003,         # 본절 잠금 가격 (+0.3%, 왕복 수수료·슬리피지 보전)
     "t2r_mult": 1.110,             # 2R(+11.0%) 도달 시 50% 강세 분할 익절
     "eight_week_trig_mult": 1.150, # 진입 후 10거래일 내 +15.0% 급등 시 8주 보유 룰 발동
@@ -46,14 +46,14 @@ def v41_evaluate_sepa_exit(
     op = float(day_open or cur_price)
 
     # 1) 손절(-5.5%) 또는 1R(+5.5%) 달성 후 본절 잠금(+0.3%) 스톱 체크
-    cur_stop = entry_px * (1.003 if be_armed else 0.945)
+    cur_stop = entry_px * (1.003 if be_armed else 0.940)
     if lo <= cur_stop or cur_price <= cur_stop:
         cause = "본절잠금(+0.3%)" if be_armed else "손절(-5.5%)"
         tags = (["2R익절"] if half_sold else []) + (["8주룰"] if eight_week_hold else []) + [cause]
         return {"action": "EXIT_ALL", "reason": "+".join(tags), "target_px": cur_stop}
 
     # 2) 1R(+5.5%) 도달 시 본절 잠금 활성화
-    if not be_armed and hi >= entry_px * 1.055:
+    if not be_armed and hi >= entry_px * 1.100:
         pos["be_armed"] = True
         be_armed = True
 
@@ -122,7 +122,7 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
         "t2_mult": 0.5,
         "trail_ma_days": 20,
         "max_hold_days": 65,
-        "be_trigger_mult": 1.055,
+        "be_trigger_mult": 1.100,
         "t2r_mult": 1.110,
     }
     try:
@@ -144,33 +144,33 @@ def _v40_get_spy_regime(force_refresh: bool = False) -> dict:
             elif s_close > s_20 and s_20 > s_50:
                 res = {
                     "regime": "STRONG_BULL",
-                    "label": "강세장 정배열 (SPY > 20MA > 50MA -> 슬롯 15%/7.5% + SEPA 2R/8주룰/20MA)",
+                    "label": "강세장 정배열 (SPY > 20MA > 50MA -> 슬롯 14% + +10% 본절잠금 / TIER_1 +80% 피라미딩)",
                     "spy_close": s_close,
                     "sma20": s_20,
                     "sma50": s_50,
-                    "t1_pct": 0.12,
-                    "t2_pct": 0.075,
+                    "t1_pct": 0.14,
+                    "t2_pct": 0.14,
                     "t1_mult": 1.875,
                     "t2_mult": 0.9375,
                     "trail_ma_days": 20,
                     "max_hold_days": 65,
-                    "be_trigger_mult": 1.055,
+                    "be_trigger_mult": 1.100,
                     "t2r_mult": 1.110,
                 }
             else:
                 res = {
                     "regime": "NORMAL_BULL",
-                    "label": "일반 상승장 (SPY >= 20MA -> 슬롯 8%/4% + SEPA 2R/8주룰/20MA)",
+                    "label": "일반 상승장 (SPY >= 20MA -> 슬롯 11% + +10% 본절잠금 / TIER_1 +80% 피라미딩)",
                     "spy_close": s_close,
                     "sma20": s_20,
                     "sma50": s_50,
-                    "t1_pct": 0.08,
-                    "t2_pct": 0.04,
+                    "t1_pct": 0.11,
+                    "t2_pct": 0.11,
                     "t1_mult": 1.0,
                     "t2_mult": 0.5,
                     "trail_ma_days": 20,
                     "max_hold_days": 65,
-                    "be_trigger_mult": 1.055,
+                    "be_trigger_mult": 1.100,
                     "t2r_mult": 1.110,
                 }
             _v40_get_spy_regime._cache = {"ts": now_ts, "data": res}
@@ -274,7 +274,7 @@ def _v31_init_catalyst_filter():
         item["market_regime"] = reg["regime"]
         item["trail_ma_days"] = 20
         item["max_hold_days"] = 65
-        item["be_trigger_mult"] = 1.055
+        item["be_trigger_mult"] = 1.100
         item["t2r_mult"] = 1.110
         item["eight_week_rule"] = True
         item["climax_exit_rule"] = True
@@ -853,8 +853,8 @@ US_TZ = ZoneInfo("America/New_York")
 KST_TZ = ZoneInfo("Asia/Seoul")
 ALERT_LOG_PATH = "paper_logs/intraday_breakouts.txt"
 VOL_MULTIPLIER_REQ = 1.50  # 진입 기준: 50일 평균 거래량 대비 150% 이상
-ALLOC_PCT = 0.10           # 종목당 계좌 비중 10%
-STOP_LOSS_PCT = 0.075      # V4.1-SEPA 손절 기준 -5.5% (1R)
+ALLOC_PCT = 0.11           # 기본 상승장(NormalBull) 슬롯 비중 11%
+STOP_LOSS_PCT = 0.060      # V5.3_G-14_50MA_COMP_H08_P80 고정 손절 -6.0%
 
 
 def load_dotenv_local(path: str = ".env") -> None:
@@ -869,18 +869,30 @@ def load_dotenv_local(path: str = ".env") -> None:
 
 
 def load_account_equity(default_equity: float = 1350.0) -> float:
-    """paper_logs 내 계좌 JSON에서 현재 총자산을 읽어 반환"""
+    """paper_logs 내 계좌 JSON에서 현금 + 보유종목(SGOV 포함) 총 평가자산을 계산해 반환"""
     equity = default_equity
     for p in sorted(glob.glob("paper_logs/*.json")):
-        if "watchlist" in p or "breakout" in p:
+        if "watchlist" in p or "breakout" in p or "regime" in p:
             continue
         try:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                for k in ("equity", "total_equity", "account_value", "nav", "cash"):
+                for k in ("equity", "total_equity", "account_value", "nav"):
                     if k in data and isinstance(data[k], (int, float)) and data[k] > 0:
                         return float(data[k])
+                if "cash" in data and isinstance(data["cash"], (int, float)):
+                    tot = float(data["cash"])
+                    holdings = data.get("holdings") or {}
+                    last_px = data.get("last_prices") or {}
+                    if isinstance(holdings, dict):
+                        for tkr, info in holdings.items():
+                            if isinstance(info, dict):
+                                sh = float(info.get("shares") or 0.0)
+                                px = float(last_px.get(tkr) or info.get("avg_price") or 0.0)
+                                tot += sh * px
+                    if tot > 0:
+                        return round(tot, 2)
         except Exception:
             pass
     return equity
@@ -947,7 +959,7 @@ def sync_regime_alloc_pct() -> tuple[str, float]:
         pct = float(cfg.initial_position_pct)
     except Exception:
         regime = regime or "BEAR"
-        pct = {"BULL": 0.16, "CAUTION": 0.11, "BEAR": 0.08}.get(regime, 0.08)
+        pct = {"BULL": 0.14, "CAUTION": 0.11, "BEAR": 0.00}.get(regime, 0.00)
 
     globals()["ALLOC_PCT"] = pct
     return regime, pct
@@ -966,12 +978,11 @@ def _get_v41_slot_pct(meta: dict | None, regime: str, fallback_pct: float | None
         else:
             tier = "TIER_1"
 
-    is_strong_bull = str(regime).upper() == "BULL"
-    if tier == "NOISE":
-        return "NOISE", 0.0
-    if tier == "TIER_2":
-        return "TIER_2", (0.075 if is_strong_bull else 0.04)
-    return "TIER_1", (0.12 if is_strong_bull else 0.08)
+    reg_u = str(regime).upper()
+    if tier == "NOISE" or reg_u == "BEAR":
+        return tier, 0.0
+    slot_pct = 0.14 if reg_u == "BULL" else 0.11
+    return tier, slot_pct
 
 
 def calc_position_sizing(
@@ -1146,12 +1157,13 @@ def _print_watchlist_cards(
         if isinstance(watchlist, dict)
         else (watchlist if isinstance(watchlist, list) else [])
     )
-    is_sb = str(regime).upper() == "BULL"
-    t1_usd = equity * (0.15 if is_sb else 0.08)
-    t2_usd = equity * (0.075 if is_sb else 0.04)
+    reg_u = str(regime).upper()
+    active_pct = 0.14 if reg_u == "BULL" else (0.11 if reg_u == "CAUTION" else 0.00)
+    slot_usd = equity * active_pct
+    pyr_usd = slot_usd * 0.80
     print(
         f"\n=== 감시종목 {len(items)}개 펀더멘털 & 촉매 카드 "
-        f"(계좌 ${equity:,.2f} | 레짐 {regime} | V4.1슬롯 TIER_1 ${t1_usd:,.2f} / TIER_2 ${t2_usd:,.2f} | 소수점 4자리) ===\n"
+        f"(계좌 ${equity:,.2f} | 레짐 {regime} | V5.3_G 슬롯 {active_pct*100:.0f}%=${slot_usd:,.2f} · TIER_1 +10%시 +${pyr_usd:,.2f} | 소수점 4자리) ===\n"
     )
     for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):

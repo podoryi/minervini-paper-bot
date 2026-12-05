@@ -117,7 +117,7 @@ def evaluate_v50_exit_action(
     if day_low <= new_stop or cur_price <= new_stop:
         return {
             "action": "SELL_ALL",
-            "reason": "BE_LOCK_EXIT" if new_be else "STOP_LOSS_7.5PCT",
+            "reason": "BE_LOCK_EXIT" if new_be else "STOP_LOSS_6.0PCT",
             "new_stop": new_stop,
             "breakeven_locked": new_be,
             "eight_week_hold": new_8w,
