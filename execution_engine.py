@@ -9,6 +9,117 @@ from config import TradingConfig
 from screener import ScreenerSignal
 from risk_manager import RiskManager
 
+# ==============================================================================
+# [V5.2_PRO UPGRADE] Open Heat 2.5% 상한 · TIER_1 30% 익절 · 1R 무위험 피라미딩
+# ==============================================================================
+OPEN_HEAT_MAX_PCT = 0.025       # 계좌 총자산 대비 미보호(1R 미달) 합산 손절 위험 상한 2.5%
+INITIAL_STOP_RISK_PCT = 0.055   # 초기 손절폭 5.5%
+TIER1_1R_TRIM_RATIO = 0.30      # TIER_1 / A+ / 고촉매(85점+) 1R 도달 시 30%만 1차 익절
+DEFAULT_1R_TRIM_RATIO = 0.50    # 일반 TIER_2 1R 도달 시 50% 1차 익절
+PYRAMID_1R_ADD_RATIO = 0.50     # 1R 본절 잠금 직후 무위험 추가 증액 비율 (+50%)
+
+
+def calc_open_heat_v52(holdings: dict, total_equity: float) -> tuple[float, float, int]:
+    """1R(+5.5%) 본절 잠금(be_armed) 전 포지션들의 합산 손절 위험액($, %)과 종목 수 반환"""
+    if not isinstance(holdings, dict) or total_equity <= 0:
+        return 0.0, 0.0, 0
+    heat_usd = 0.0
+    unprotected_cnt = 0
+    for tkr, info in holdings.items():
+        if str(tkr).upper() in ("SGOV", "BIL", "SHV") or not isinstance(info, dict):
+            continue
+        shares = float(info.get("shares", 0.0) or 0.0)
+        if shares <= 0:
+            continue
+        if bool(info.get("be_armed", False)):
+            continue
+        avg_px = float(info.get("avg_price", info.get("entry_price", 0.0)) or 0.0)
+        init_cost = float(info.get("init_cost_usd", shares * avg_px) or (shares * avg_px))
+        heat_usd += init_cost * INITIAL_STOP_RISK_PCT
+        unprotected_cnt += 1
+    return heat_usd, (heat_usd / total_equity), unprotected_cnt
+
+
+def check_open_heat_gate_v52(holdings: dict, total_equity: float, new_alloc_usd: float) -> tuple[bool, str]:
+    """신규 매수 주문 집행 전 Open Heat 2.5% 상한 초과 여부 판정"""
+    cur_usd, cur_pct, cnt = calc_open_heat_v52(holdings, total_equity)
+    add_risk_usd = max(0.0, float(new_alloc_usd)) * INITIAL_STOP_RISK_PCT
+    proj_pct = (cur_usd + add_risk_usd) / max(1.0, float(total_equity))
+    if proj_pct > OPEN_HEAT_MAX_PCT + 1e-9:
+        return False, (
+            f"BLOCK_OPEN_HEAT_2_5PCT(현재 {cur_pct*100:.2f}%[{cnt}종목] -> "
+            f"진입시 {proj_pct*100:.2f}% > {OPEN_HEAT_MAX_PCT*100:.1f}%)"
+        )
+    return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= {OPEN_HEAT_MAX_PCT*100:.1f}%)"
+
+
+def apply_1r_milestone_v52(
+    pos: dict,
+    exec_price: float,
+    is_bull_regime: bool,
+    available_cash: float,
+) -> dict:
+    """
+    +5.5%(1R) 최초 도달 시:
+      1) TIER_1(촉매 85점+ / A+) 30% 익절 vs 일반 50% 익절
+      2) BULL 레짐 & 가용현금 충족 시 초기 투입금의 +50% 1회 무위험 피라미딩
+      3) 통합 평단 위(+0.1%)로 본절 스탑 상향 (미증액 시 +0.3% 잠금)
+    """
+    shares = float(pos.get("shares", 0.0) or 0.0)
+    orig_entry = float(pos.get("entry_price", pos.get("avg_price", exec_price)) or exec_price)
+    init_cost = float(pos.get("init_cost_usd", shares * orig_entry) or (shares * orig_entry))
+    pos["init_cost_usd"] = init_cost
+    pos["entry_price"] = orig_entry
+
+    tier_str = str(pos.get("tier", "")).upper()
+    grade_str = str(pos.get("grade", "")).upper()
+    cat_score = float(pos.get("catalyst_score", 0.0) or 0.0)
+    is_tier1 = (tier_str == "TIER_1") or (grade_str == "A+") or (cat_score >= 85.0)
+
+    trim_ratio = TIER1_1R_TRIM_RATIO if is_tier1 else DEFAULT_1R_TRIM_RATIO
+    trim_shares = round(shares * trim_ratio, 6)
+    trim_proceeds = trim_shares * exec_price
+    rem_shares = max(0.0, shares - trim_shares)
+
+    pos["be_armed"] = True
+    cur_stop = float(pos.get("stop_price", orig_entry * 0.945) or (orig_entry * 0.945))
+    base_be_stop = round(orig_entry * 1.003, 4)
+    pos["stop_price"] = max(cur_stop, base_be_stop)
+
+    pyramid_shares = 0.0
+    pyramid_cost = 0.0
+    already_pyramided = bool(pos.get("pyramided", False))
+    add_target_usd = round(init_cost * PYRAMID_1R_ADD_RATIO, 2)
+
+    if (not already_pyramided) and is_bull_regime and rem_shares > 0 and available_cash >= add_target_usd > 0:
+        pyramid_cost = add_target_usd
+        pyramid_shares = round(pyramid_cost / exec_price, 6)
+        rem_cost_basis = (rem_shares * orig_entry) + pyramid_cost
+        total_rem_shares = rem_shares + pyramid_shares
+        blended_avg = rem_cost_basis / total_rem_shares
+        blended_be_stop = round(blended_avg * 1.001, 4)
+
+        pos["shares"] = round(total_rem_shares, 6)
+        pos["avg_price"] = round(blended_avg, 4)
+        pos["stop_price"] = max(pos["stop_price"], blended_be_stop)
+        pos["pyramided"] = True
+    else:
+        pos["shares"] = round(rem_shares, 6)
+
+    return {
+        "is_tier1": is_tier1,
+        "trim_ratio": trim_ratio,
+        "trim_shares": trim_shares,
+        "trim_proceeds": round(trim_proceeds, 2),
+        "pyramided": pyramid_shares > 0,
+        "pyramid_shares": pyramid_shares,
+        "pyramid_cost": round(pyramid_cost, 2),
+        "new_stop_price": pos["stop_price"],
+        "new_shares": pos["shares"],
+        "new_avg_price": float(pos.get("avg_price", orig_entry)),
+    }
+
+
 
 @dataclass
 class Position:
@@ -26,6 +137,10 @@ class Position:
     last_counted_date: str = ""
     be_armed: bool = False
     eight_week_hold: bool = False
+    init_cost_usd: float = 0.0
+    pyramided: bool = False
+    tier: str = 'TIER_2'
+    catalyst_score: float = 0.0
 
 
 class ExecutionEngine:
@@ -57,6 +172,142 @@ class ExecutionEngine:
             tags.append("8주룰")
         tags.append(cause)
         return "+".join(tags)
+
+
+    # ==========================================================================
+    # [V5.2_PRO] Open Heat 2.5% 상한 · TIER_1 30% 익절 · 1R 무위험 피라미딩 메서드
+    # ==========================================================================
+    def _get_broker_positions_map(self) -> dict:
+        if not hasattr(self, "broker"):
+            return {}
+        pos_obj = getattr(self.broker, "positions", None)
+        if isinstance(pos_obj, dict):
+            return pos_obj
+        if hasattr(self.broker, "get_positions"):
+            res = self.broker.get_positions()
+            if isinstance(res, dict):
+                return res
+        return {}
+
+    def _get_total_equity_v52(self) -> float:
+        if hasattr(self, "broker"):
+            if hasattr(self.broker, "get_total_equity"):
+                return float(self.broker.get_total_equity())
+            if hasattr(self.broker, "total_equity"):
+                return float(self.broker.total_equity)
+            cash_val = float(getattr(self.broker, "cash", 0.0) or 0.0)
+            pos_map = self._get_broker_positions_map()
+            mtm = 0.0
+            for tkr, p in pos_map.items():
+                sh = float(getattr(p, "shares", 0.0) or 0.0)
+                px = float(getattr(p, "last_price", getattr(p, "avg_price", 0.0)) or 0.0)
+                mtm += sh * px
+            if cash_val + mtm > 0:
+                return cash_val + mtm
+        return 1350.0
+
+    def _check_open_heat_gate_v52(self, ticker: str, new_alloc_usd: float) -> tuple[bool, str]:
+        if str(ticker).upper() in ("SGOV", "BIL", "SHV"):
+            return True, "SGOV_EXEMPT"
+        pos_map = self._get_broker_positions_map()
+        tot_eq = max(1.0, self._get_total_equity_v52())
+        heat_usd = 0.0
+        unprotected = 0
+        for tkr, p in pos_map.items():
+            if str(tkr).upper() in ("SGOV", "BIL", "SHV"):
+                continue
+            sh = float(getattr(p, "shares", 0.0) or 0.0)
+            if sh <= 0 or bool(getattr(p, "be_armed", False)):
+                continue
+            avg_px = float(getattr(p, "avg_price", 0.0) or 0.0)
+            init_c = float(getattr(p, "init_cost_usd", 0.0) or 0.0)
+            if init_c <= 0:
+                init_c = sh * avg_px
+            heat_usd += init_c * 0.055
+            unprotected += 1
+        proj_pct = (heat_usd + max(0.0, float(new_alloc_usd)) * 0.055) / tot_eq
+        if proj_pct > 0.025 + 1e-9:
+            return False, (
+                f"BLOCK_OPEN_HEAT_2_5PCT(현재 {(heat_usd/tot_eq)*100:.2f}%[{unprotected}종목] -> "
+                f"진입시 {proj_pct*100:.2f}% > 2.5%)"
+            )
+        return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= 2.5%)"
+
+    def _execute_1r_milestone_v52(self, ticker: str, pos: Position, exec_price: float, eff_regime: str) -> dict:
+        orig_avg = float(getattr(pos, "avg_price", exec_price) or exec_price)
+        cur_shares = float(getattr(pos, "shares", 0.0) or 0.0)
+        init_cost = float(getattr(pos, "init_cost_usd", 0.0) or 0.0)
+        if init_cost <= 0:
+            init_cost = cur_shares * orig_avg
+            pos.init_cost_usd = init_cost
+
+        tier_s = str(getattr(pos, "tier", "TIER_2")).upper()
+        cat_sc = float(getattr(pos, "catalyst_score", 0.0) or 0.0)
+        if cat_sc <= 0 and os.path.exists(os.path.join("paper_logs", "catalyst_scores.json")):
+            try:
+                import json as _json
+                with open(os.path.join("paper_logs", "catalyst_scores.json"), encoding="utf-8") as _cf:
+                    _cdata = _json.load(_cf)
+                if isinstance(_cdata, dict) and ticker in _cdata:
+                    _item = _cdata[ticker]
+                    cat_sc = float(_item.get("score", 0.0)) if isinstance(_item, dict) else float(_item or 0.0)
+                    pos.catalyst_score = cat_sc
+                    if cat_sc >= 85.0:
+                        tier_s = "TIER_1"
+                        pos.tier = "TIER_1"
+            except Exception:
+                pass
+
+        is_tier1 = (tier_s == "TIER_1") or (tier_s == "A+") or (cat_sc >= 85.0)
+        trim_ratio = 0.30 if is_tier1 else 0.50
+        trim_shares = round(cur_shares * trim_ratio, 6)
+
+        # 1) 1R 차등 1차 익절 집행 (TIER_1 30% vs 일반 50%)
+        if trim_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "sell_market"):
+            trim_tag = f"TAKE_PROFIT_1R_{int(trim_ratio*100)}PCT"
+            self.broker.sell_market(ticker, trim_shares, reason=trim_tag)
+
+        # 2) 기본 본절(+0.3%) 잠금 활성화
+        self._arm_breakeven_if_needed(pos)
+
+        # 3) BULL 레짐 & 미증액 상태 & 가용현금(SGOV 인출 포함) 충족 시 +50% 무위험 피라미딩
+        rem_shares = float(getattr(pos, "shares", max(0.0, cur_shares - trim_shares)))
+        already_pyr = bool(getattr(pos, "pyramided", False))
+        add_usd = round(init_cost * 0.50, 2)
+        avail_cash = float(getattr(self.broker, "cash", 0.0) or 0.0) if hasattr(self, "broker") else 0.0
+
+        if (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash < add_usd and add_usd > 0:
+            if "ensure_cash_from_sgov" in globals() and hasattr(self, "broker"):
+                try:
+                    ensure_cash_from_sgov(self.broker, self, required_usd=add_usd * 1.005)
+                    avail_cash = float(getattr(self.broker, "cash", 0.0) or 0.0)
+                except Exception:
+                    pass
+
+        pyr_shares = 0.0
+        pyr_cost = 0.0
+        if (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
+            pyr_shares = round(add_usd / exec_price, 6)
+            if pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
+                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_1R_RISK_FREE_50PCT")
+                pyr_cost = add_usd
+                tot_rem = rem_shares + pyr_shares
+                blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
+                blended_stop = round(blended_avg * 1.001, 4)
+                pos.avg_price = round(blended_avg, 4)
+                pos.stop_price = max(float(pos.stop_price), blended_stop)
+                pos.pyramided = True
+
+        return {
+            "is_tier1": is_tier1,
+            "trim_ratio": trim_ratio,
+            "trim_shares": trim_shares,
+            "pyramided": pyr_shares > 0,
+            "pyramid_shares": pyr_shares,
+            "pyramid_cost": pyr_cost,
+            "new_avg_price": float(pos.avg_price),
+            "new_stop_price": float(pos.stop_price),
+        }
 
     def _arm_breakeven_if_needed(self, pos: Position) -> None:
         pos.be_armed = True
@@ -108,6 +359,11 @@ class ExecutionEngine:
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
                 if add_qty > 0:
                     ensure_cash_from_sgov(self.broker, self, required_usd=float(add_qty) * float(current_price) * 1.005)
+                    # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
+                    _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(add_qty) * float(current_price)))
+                    if not _oh_ok:
+                        print(f'[V5.2_PRO] {ticker} 진입 보류: {_oh_msg}')
+                        return None
                     fill_price = self.broker.buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT")
                     if fill_price > 0:
                         total_cost = (pos.avg_price * pos.shares) + (fill_price * add_qty)
@@ -126,8 +382,7 @@ class ExecutionEngine:
 
             # 3) 1R(+5.5%) 도달 시 본절(+0.3%) 잠금 활성화
             if not pos.be_armed and gain_pct >= V50_CFG.breakeven_trigger_pct:
-                self._arm_breakeven_if_needed(pos)
-
+                self._execute_1r_milestone_v52(ticker, pos, current_price, eff_regime_tick)
             # 4) 미너비니 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보유
             if not pos.eight_week_hold and pos.days_held <= 10 and gain_pct >= 0.15:
                 pos.eight_week_hold = True
@@ -178,6 +433,11 @@ class ExecutionEngine:
                     trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
                     if trial_qty > 0:
                         ensure_cash_from_sgov(self.broker, self, required_usd=float(trial_qty) * float(current_price) * 1.005)
+                        # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
+                        _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(trial_qty) * float(current_price)))
+                        if not _oh_ok:
+                            print(f'[V5.2_PRO] {ticker} 진입 보류: {_oh_msg}')
+                            return None
                         fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")
                         if fill_price > 0:
                             sepa_stop = round(fill_price * 0.945, 4)
@@ -227,7 +487,8 @@ class ExecutionEngine:
 
         # 일중 고점 기준 1R 본절잠금 및 8주 보유 룰 동기화
         if not pos.be_armed and high_gain_pct >= V50_CFG.breakeven_trigger_pct:
-            self._arm_breakeven_if_needed(pos)
+            _trigger_px_1r = round(pos.avg_price * (1.0 + V50_CFG.breakeven_trigger_pct), 4)
+            self._execute_1r_milestone_v52(ticker, pos, _trigger_px_1r, eff_regime_eod)
         if not pos.eight_week_hold and pos.days_held <= 10 and high_gain_pct >= 0.15:
             pos.eight_week_hold = True
             self._arm_breakeven_if_needed(pos)
