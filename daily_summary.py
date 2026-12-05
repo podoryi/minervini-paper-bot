@@ -10,7 +10,7 @@ BRIEF_OUT_PATH = os.path.join("paper_logs", "daily_brief_latest.txt")
 
 SAFE_CASH_TICKERS = {"SGOV", "BIL", "SHV"}
 MAX_OPEN_HEAT_PCT = 3.50
-ONE_R_TARGET_PCT = 5.50
+ONE_R_TARGET_PCT = 6.00
 
 
 def _load_json(path: str, default):
@@ -127,7 +127,7 @@ def build_daily_brief() -> str:
 
     heat_pct = (open_heat_usd / tot_equity * 100.0) if tot_equity > 0 else 0.0
     rem_heat_pct = max(0.0, MAX_OPEN_HEAT_PCT - heat_pct)
-    est_new_slots = int(rem_heat_pct // 0.55)  # 10% 슬롯 × 5.5% 초기손절 = 0.60% 리스크 기준
+    est_new_slots = int(rem_heat_pct // 0.60)  # 10% 슬롯 × 6.0% 초기손절 = 0.60% 리스크 기준
 
     lines = [
         "=" * 94,
