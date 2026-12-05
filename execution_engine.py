@@ -206,6 +206,57 @@ class ExecutionEngine:
                 return cash_val + mtm
         return 1350.0
 
+    def _check_squat_filter_v52(self, ticker: str, current_price: float, sig=None, min_clv: float = 0.50) -> tuple[bool, str]:
+        day_high = 0.0
+        day_low = 0.0
+        if sig is not None:
+            for hk in ("day_high", "high", "intraday_high"):
+                v = getattr(sig, hk, None)
+                if v is not None and float(v) > 0:
+                    day_high = float(v)
+                    break
+            for lk in ("day_low", "low", "intraday_low"):
+                v = getattr(sig, lk, None)
+                if v is not None and float(v) > 0:
+                    day_low = float(v)
+                    break
+
+        if (day_high <= 0 or day_low <= 0) and hasattr(self, "broker"):
+            q_fn = getattr(self.broker, "get_intraday_hl", None)
+            if callable(q_fn):
+                try:
+                    hl = q_fn(ticker)
+                    if hl and len(hl) >= 2:
+                        day_high, day_low = float(hl[0]), float(hl[1])
+                except Exception:
+                    pass
+
+        if day_high <= 0 or day_low <= 0:
+            try:
+                import yfinance as yf
+                fi = yf.Ticker(ticker).fast_info
+                dh = getattr(fi, "day_high", None) or (fi.get("dayHigh") if isinstance(fi, dict) else None)
+                dl = getattr(fi, "day_low", None) or (fi.get("dayLow") if isinstance(fi, dict) else None)
+                if dh and dl and float(dh) > 0 and float(dl) > 0:
+                    day_high, day_low = float(dh), float(dl)
+            except Exception:
+                pass
+
+        if day_high <= 0 or day_low <= 0 or day_high <= day_low:
+            return True, "PASS_SQUAT_NO_INTRADAY_HL"
+
+        range_pct = (day_high - day_low) / day_low
+        if range_pct < 0.005:
+            return True, f"PASS_SQUAT_NARROW_RANGE({range_pct*100:.2f}%)"
+
+        clv = max(0.0, min(1.0, (float(current_price) - day_low) / (day_high - day_low)))
+        if clv < min_clv:
+            return False, (
+                f"BLOCK_SQUAT_CLV(CLV={clv*100:.1f}% < {min_clv*100:.0f}% | "
+                f"H=${day_high:.2f}, L=${day_low:.2f}, Cur=${current_price:.2f})"
+            )
+        return True, f"PASS_SQUAT_CLV(CLV={clv*100:.1f}% >= {min_clv*100:.0f}%)"
+
     def _check_open_heat_gate_v52(self, ticker: str, new_alloc_usd: float) -> tuple[bool, str]:
         if str(ticker).upper() in ("SGOV", "BIL", "SHV"):
             return True, "SGOV_EXEMPT"
@@ -359,6 +410,11 @@ class ExecutionEngine:
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
                 if add_qty > 0:
                     ensure_cash_from_sgov(self.broker, self, required_usd=float(add_qty) * float(current_price) * 1.005)
+                    # [V5.2_PRO] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
+                    _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
+                    if not _sq_ok:
+                        print(f'[V5.2_PRO] {ticker} 진입 보류: {_sq_msg}')
+                        return None
                     # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
                     _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(add_qty) * float(current_price)))
                     if not _oh_ok:
@@ -433,6 +489,11 @@ class ExecutionEngine:
                     trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
                     if trial_qty > 0:
                         ensure_cash_from_sgov(self.broker, self, required_usd=float(trial_qty) * float(current_price) * 1.005)
+                        # [V5.2_PRO] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
+                        _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
+                        if not _sq_ok:
+                            print(f'[V5.2_PRO] {ticker} 진입 보류: {_sq_msg}')
+                            return None
                         # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
                         _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(trial_qty) * float(current_price)))
                         if not _oh_ok:
