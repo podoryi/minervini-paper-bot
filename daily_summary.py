@@ -9,7 +9,7 @@ TRADES_PATH = os.path.join("paper_logs", "paper_trades.csv")
 BRIEF_OUT_PATH = os.path.join("paper_logs", "daily_brief_latest.txt")
 
 SAFE_CASH_TICKERS = {"SGOV", "BIL", "SHV"}
-MAX_OPEN_HEAT_PCT = 2.50
+MAX_OPEN_HEAT_PCT = 3.50
 ONE_R_TARGET_PCT = 5.50
 
 
