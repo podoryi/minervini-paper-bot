@@ -21,18 +21,18 @@ from typing import Optional
 
 @dataclass(frozen=True)
 class V50Config:
-    stop_loss_pct: float = 0.075          # -7.5% 고정 손절
-    breakeven_trigger_pct: float = 0.075  # +7.5% (1R) 도달 시 본절 잠금
+    stop_loss_pct: float = 0.060          # -7.5% 고정 손절
+    breakeven_trigger_pct: float = 0.100  # +7.5% (1R) 도달 시 본절 잠금
     breakeven_lock_pct: float = 0.003     # +0.3% 본절 잠금 스탑
     partial_2r_ratio: float = 0.0         # 2R 분할 익절 제거 (전량 추세 홀딩)
     eight_week_trigger_pct: float = 0.150 # 10거래일 내 +15% 급등 시 8주 룰 발동
     eight_week_hold_days: int = 40        # 40거래일 단기 추세 이탈 보호
     trail_50ma_grace_days: int = 15       # 진입 후 15거래일 유예 후 50MA 종가 이탈 청산
-    strong_bull_slot_pct: float = 0.12    # STRONG_BULL 단일 슬롯 비중 12%
-    normal_bull_slot_pct: float = 0.08    # NORMAL_BULL 단일 슬롯 비중 8%
+    strong_bull_slot_pct: float = 0.14    # STRONG_BULL 단일 슬롯 비중 12%
+    normal_bull_slot_pct: float = 0.11    # NORMAL_BULL 단일 슬롯 비중 8%
     use_pyramiding: bool = False          # 2단계 불타기 비활성화 (100% 즉시 진입)
     oneil_min_rs: float = 88.0            # 상대강도(RS) 백분위 최소 88
-    oneil_min_rvol: float = 1.40          # 상대거래량(RVOL) 최소 1.40
+    oneil_min_rvol: float = 1.50          # 상대거래량(RVOL) 최소 1.40
     oneil_high_52w_ratio: float = 0.85    # 52주 신고가 대비 85% 이상 (고점 대비 -15% 이내)
     bear_hard_sgov_evac: bool = True      # SPY BEAR 전환 시 1R 미달 포지션 즉시 SGOV 대피
 
@@ -156,25 +156,29 @@ def determine_v50_spy_regime(
     spy_sma20: float,
     spy_sma50: float,
     spy_sma20_slope: float = 0.0,
+    is_exit_check: bool = False,
 ) -> str:
     """
-    백테스트(V5.0_RAW)와 100% 동일한 SPY 레짐 판정기:
+    V5.3_G-14_50MA_COMP_H08_P80 SPY 레짐 판정기:
+      - 신규 진입 판정(is_exit_check=False): SPY >= 20MA 필수
+      - 기존 포지션 청산/대피 판정(is_exit_check=True): SPY < 20MA * 0.992 (-0.8% 히스테리시스 버퍼)
       - STRONG_BULL : SPY > 20MA > 50MA 이고 20MA 기울기 > 0
-      - NORMAL_BULL : SPY >= 20MA 이고 20MA 기울기 >= 0
-      - BEAR        : SPY < 20MA 또는 20MA 기울기 < 0 (즉시 신규차단 + 1R 미달 SGOV 대피)
+      - NORMAL_BULL : SPY >= 임계 20MA
+      - BEAR        : SPY < 임계 20MA
     """
     if spy_close <= 0 or spy_sma20 <= 0:
         return "BEAR"
-    if spy_close < spy_sma20 or spy_sma20_slope < 0:
+    ma20_thresh = (spy_sma20 * 0.992) if is_exit_check else spy_sma20
+    if spy_close < ma20_thresh:
         return "BEAR"
     if spy_sma50 > 0 and spy_close > spy_sma20 > spy_sma50 and spy_sma20_slope > 0:
         return "STRONG_BULL"
     return "NORMAL_BULL"
 
-
 def resolve_effective_v50_regime(
     cfg_regime: str = "BEAR",
     regime_json_path: str = "paper_logs/market_regime.json",
+    is_exit_check: bool = False,
 ) -> str:
     """
     메모리상의 cfg.market_regime과 intraday_monitor가 갱신한 market_regime.json을
@@ -189,6 +193,12 @@ def resolve_effective_v50_regime(
             with open(regime_json_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             file_reg = str(data.get("regime", "")).upper()
+            s_close = float(data.get("spy_close") or 0.0)
+            s_ma20 = float(data.get("spy_sma20") or 0.0)
+            s_ma50 = float(data.get("spy_sma50") or 0.0)
+            s_slope = float(data.get("spy_sma20_slope3d") or 0.0)
+            if s_close > 0 and s_ma20 > 0:
+                return determine_v50_spy_regime(s_close, s_ma20, s_ma50, s_slope, is_exit_check=is_exit_check)
             if file_reg == "BEAR":
                 return "BEAR"
             s_close = float(data.get("spy_close") or 0.0)
@@ -196,7 +206,7 @@ def resolve_effective_v50_regime(
             s_ma50 = float(data.get("spy_sma50") or 0.0)
             s_slope = float(data.get("spy_sma20_slope3d") or 0.0)
             if s_close > 0 and s_ma20 > 0:
-                return determine_v50_spy_regime(s_close, s_ma20, s_ma50, s_slope)
+                return determine_v50_spy_regime(s_close, s_ma20, s_ma50, s_slope, is_exit_check=is_exit_check)
     except Exception:
         pass
 
@@ -378,7 +388,7 @@ import json as _v51_json
 import os as _v51_os
 from datetime import datetime as _v51_dt, timezone as _v51_tz
 
-V51_SECTOR_MAX = 2
+V51_SECTOR_MAX = 99
 V51_EARNINGS_BLACKOUT_DAYS = 3
 V51_CLIMAX_GAIN_PCT = 0.40
 V51_CLIMAX_RVOL = 2.50

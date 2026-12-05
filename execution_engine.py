@@ -10,16 +10,24 @@ from config import TradingConfig
 from screener import ScreenerSignal
 from risk_manager import RiskManager
 
+def calc_composite_score(rs3m: float, rvol: float, rng_ratio: float) -> float:
+    """V5.3_G-14_50MA_COMP_H08_P80 복합 주도주 스코어 (100:10:60)"""
+    rs_val = float(rs3m) if rs3m is not None else 0.0
+    rv_val = min(float(rvol) if rvol is not None else 1.5, 6.0)
+    rng_val = float(rng_ratio) if rng_ratio is not None else 0.75
+    return (rs_val * 100.0) + (rv_val * 10.0) + ((1.0 - rng_val) * 60.0)
+
+
 # ==============================================================================
 # [V5.3_G CORE] Open Heat 3.5% · -6% 손절 · +10% 본절잠금 · TIER_1 피라미딩 · 20일저점 청산
 # ==============================================================================
-V53G_VERSION = "V5.3_G"
+V53G_VERSION = "V5.3_G-14_50MA_COMP_H08_P80"
 OPEN_HEAT_MAX_PCT = 0.035       # 계좌 총자산 대비 미보호(1R 미달) 합산 손절 위험 상한 3.5%
 INITIAL_STOP_RISK_PCT = 0.06    # 초기 손절폭 6.0%
 BE_TRIGGER_PCT_V53 = 0.10       # +10.0% 도달 시 본절(+0.3%) 잠금 (조기 분할 익절 없음)
 TIER1_1R_TRIM_RATIO = 0.00      # [V5.3_G] 조기 부분 익절 폐지 (주도주 100% 추세 추종)
 DEFAULT_1R_TRIM_RATIO = 0.00    # [V5.3_G] 조기 부분 익절 폐지
-PYRAMID_1R_ADD_RATIO = 0.50     # +10% 본절 잠금 직후 TIER_1 전용 무위험 추가 증액 비율 (+50%)
+PYRAMID_1R_ADD_RATIO = 0.80     # +10% 본절 잠금 직후 TIER_1 전용 무위험 추가 증액 비율 (+50%)
 
 
 def _is_spy_below_50ma_v53(default_bear: bool = False) -> bool:
@@ -185,8 +193,19 @@ class ExecutionEngine:
         self.watchlist: Dict[str, ScreenerSignal] = {}
         self.positions: Dict[str, Position] = {}
 
+    def _signal_composite_score(self, sig: ScreenerSignal) -> float:
+        rs_raw = float(getattr(sig, "rs_3m", getattr(sig, "rs_return_3m", 0.0)) or 0.0)
+        if rs_raw == 0.0:
+            rs_pct = float(getattr(sig, "rs_percentile", 0.0) or 0.0)
+            rs_raw = max(0.0, (rs_pct - 50.0) / 100.0)
+        rvol_v = float(getattr(sig, "rvol", getattr(sig, "vol_ratio", 1.5)) or 1.5)
+        rng_v = float(getattr(sig, "rng_ratio", 0.70) or 0.70)
+        return calc_composite_score(rs_raw, rvol_v, rng_v)
+
     def load_watchlist(self, signals: List[ScreenerSignal]):
-        self.watchlist = {s.ticker: s for s in signals if s.ticker not in self.positions}
+        filtered = [s for s in signals if s.ticker not in self.positions]
+        filtered.sort(key=self._signal_composite_score, reverse=True)
+        self.watchlist = {s.ticker: s for s in filtered}
 
     def _build_exit_reason(self, pos: Position, cause: str) -> str:
         tags = []
@@ -341,7 +360,7 @@ class ExecutionEngine:
         # 2) [V5.3_G] TIER_1 전용 + BULL 레짐 + 미증액 상태 시 +50% 무위험 피라미딩
         rem_shares = float(getattr(pos, "shares", cur_shares))
         already_pyr = bool(getattr(pos, "pyramided", False))
-        add_usd = round(init_cost * 0.50, 2)
+        add_usd = round(init_cost * PYRAMID_1R_ADD_RATIO, 2)
         avail_cash = float(getattr(self.broker, "cash", 0.0) or 0.0) if hasattr(self, "broker") else 0.0
 
         if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash < add_usd and add_usd > 0:
@@ -357,7 +376,7 @@ class ExecutionEngine:
         if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
             pyr_shares = round(add_usd / exec_price, 6)
             if pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
-                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_50PCT")
+                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_80PCT")
                 pyr_cost = add_usd
                 tot_rem = rem_shares + pyr_shares
                 blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
@@ -449,7 +468,7 @@ class ExecutionEngine:
                 return
 
             # [V5.0_RAW] 장중 SPY 20MA 이탈(BEAR) 동기화: 비레거시 1R 미달 포지션 즉시 SGOV 대피
-            eff_regime_tick = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+            eff_regime_tick = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'), is_exit_check=True)
             if eff_regime_tick == 'BEAR' and not getattr(pos, 'is_legacy_v41', False) and not pos.be_armed:
                 self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
                 return
@@ -553,7 +572,7 @@ class ExecutionEngine:
         gain_pct = (c_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
         high_gain_pct = (h_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
 
-        eff_regime_eod = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+        eff_regime_eod = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'), is_exit_check=True)
         low20_px = float(daily_df["Low"].shift(1).rolling(20).min().iloc[-1]) if len(daily_df) >= 21 else 0.0
 
         # [V5.3_G] 1. 일중 고점 기준 +10.0% 도달 시 본절(+0.3%) 잠금 + TIER_1 전용 +50% 피라미딩
@@ -564,12 +583,19 @@ class ExecutionEngine:
             pos.eight_week_hold = True
             self._arm_breakeven_if_needed(pos)
 
-        # [V5.3_G] 2. 터틀 20거래일 최저가(LOW20) 종가 이탈 추세 청산
-        if pos.days_held >= 5 and low20_px > 0 and c_px < low20_px:
-            reason = self._build_exit_reason(pos, "터틀20일저점이탈")
-            self.broker.sell_market(ticker, pos.shares, reason=reason)
-            del self.positions[ticker]
-            return
+        # [V5.3_G-14_50MA_COMP_H08_P80] 2. 이원화 추세 청산 (+15% 이상 50MA / +15% 미만 LOW20)
+        if gain_pct >= 0.15:
+            if pos.days_held >= 15 and sma50 > 0 and c_px < sma50:
+                reason = self._build_exit_reason(pos, "50일선추세이탈(+15%이상)")
+                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                del self.positions[ticker]
+                return
+        else:
+            if pos.days_held >= 5 and low20_px > 0 and c_px < low20_px:
+                reason = self._build_exit_reason(pos, "터틀20일저점이탈")
+                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                del self.positions[ticker]
+                return
 
         # [V5.3_G] 3. 시장 국면 조건부 방어 청산
         #   - SPY < 20MA (BEAR): 본절 미확보(not be_armed) 포지션만 즉시 SGOV 대피

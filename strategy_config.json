@@ -1,0 +1,29 @@
+{
+  "strategy_version": "V5.3_G-14_50MA_COMP_H08_P80",
+  "slots": {
+    "strong_bull": 0.14,
+    "bull": 0.11,
+    "max_exposure_strong_bull": 0.85,
+    "max_exposure_bull": 0.7,
+    "hard_stop_pct": 0.06,
+    "max_open_heat": 0.035
+  },
+  "ranking_weights": {
+    "rs3m": 100.0,
+    "rvol_capped_6": 10.0,
+    "vcp_tightness_1_minus_rng": 60.0
+  },
+  "pyramiding": {
+    "breakeven_trigger_pct": 0.1,
+    "breakeven_lock_buffer": 1.003,
+    "pyramided_lock_buffer": 1.002,
+    "tier1_add_multiplier": 0.8,
+    "early_partial_take_profit": 0.0
+  },
+  "exit_rules": {
+    "ma50_extension_threshold": 0.15,
+    "ma50_min_hold_days": 15,
+    "low20_min_hold_days": 5,
+    "spy_20ma_hysteresis_mult": 0.992
+  }
+}

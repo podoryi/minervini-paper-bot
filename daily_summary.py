@@ -127,17 +127,17 @@ def build_daily_brief() -> str:
 
     heat_pct = (open_heat_usd / tot_equity * 100.0) if tot_equity > 0 else 0.0
     rem_heat_pct = max(0.0, MAX_OPEN_HEAT_PCT - heat_pct)
-    est_new_slots = int(rem_heat_pct // 0.60)  # 10% 슬롯 × 6.0% 초기손절 = 0.60% 리스크 기준
+    est_new_slots = int(rem_heat_pct // 0.84)  # 14% 슬롯 × 6.0% 초기손절 = 0.84% 리스크 기준
 
     lines = [
         "=" * 94,
-        f" [Minervini V5.3_G 일일 브리핑] 기준시각: {updated_kst} KST",
+        f" [Minervini V5.3_G-14_50MA_COMP_H08_P80 일일 브리핑] 기준시각: {updated_kst} KST",
         "=" * 94,
         f" 1. 총 평가자산 : ${tot_equity:,.2f} (초기원금 대비 {tot_pnl_usd:>+7.2f}$ / {tot_pnl_pct:>+6.2f}%)",
         f"    - 자산 구성 : 주식 ${equity_val:,.2f} ({equity_val/tot_equity*100 if tot_equity else 0:.1f}%) | "
         f"SGOV ${sgov_val:,.2f} ({sgov_shares:.4f}주) | 예수금 ${cash:,.2f}",
         f" 2. Open Heat   : {heat_pct:.2f}% / {MAX_OPEN_HEAT_PCT:.2f}% "
-        f"(잔여 여유 {rem_heat_pct:.2f}% -> 10% 슬롯 신규 최대 {est_new_slots}종목 가능)",
+        f"(잔여 여유 {rem_heat_pct:.2f}% -> 14% 슬롯 신규 최대 {est_new_slots}종목 가능)",
     ]
 
     if not equity_rows:

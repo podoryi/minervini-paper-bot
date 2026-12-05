@@ -16,10 +16,10 @@ class TradingConfig:
     # 2. VCP · 피벗 · 돌파 검증 조건
     pivot_lookback_days: int = 5
     max_chase_pct: float = 0.025
-    min_breakout_vol_ratio: float = 1.35
+    min_breakout_vol_ratio: float = 1.50
 
     # 3. 분할 진입 및 정체 종목 순환매 통제
-    trial_entry_ratio: float = 0.50
+    trial_entry_ratio: float = 1.00
     reentry_cooldown_days: int = 1
     stagnant_days_limit: int = 12
 
@@ -33,24 +33,24 @@ class TradingConfig:
 
     @property
     def max_positions(self) -> int:
-        return {"BULL": 6, "CAUTION": 5, "BEAR": 5}.get(self.market_regime, 5)
+        return {"BULL": 0.14, "CAUTION": 0.11, "BEAR": 0.00}.get(self.market_regime, 0.11)
 
     @property
     def initial_position_pct(self) -> float:
-        return {"BULL": 0.16, "CAUTION": 0.11, "BEAR": 0.08}.get(self.market_regime, 0.10)
+        return {"BULL": 0.14, "CAUTION": 0.11, "BEAR": 0.00}.get(self.market_regime, 0.11)
 
     @property
     def max_leader_pct(self) -> float:
-        return {"BULL": 0.24, "CAUTION": 0.11, "BEAR": 0.08}.get(self.market_regime, 0.10)
+        return {"BULL": 0.252, "CAUTION": 0.198, "BEAR": 0.00}.get(self.market_regime, 0.198)
 
     @property
     def max_account_risk_pct(self) -> float:
-        return {"BULL": 0.020, "CAUTION": 0.015, "BEAR": 0.010}.get(self.market_regime, 0.015)
+        return {"BULL": 0.035, "CAUTION": 0.035, "BEAR": 0.00}.get(self.market_regime, 0.035)
 
     @property
     def hard_stop_pct(self) -> float:
         # V4.1-SEPA: 전 국면 초기 손절 1R = -5.5% 통일
-        return 0.075  # V5.0_RAW: -7.5% 고정 손절
+        return 0.060  # V5.3_G-14_50MA_COMP_H08_P80: -6.0% 고정 손절
 
     @property
     def stage1_trim_gain_pct(self) -> float:
