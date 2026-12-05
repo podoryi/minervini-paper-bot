@@ -10,17 +10,45 @@ from screener import ScreenerSignal
 from risk_manager import RiskManager
 
 # ==============================================================================
-# [V5.2_PRO UPGRADE] Open Heat 2.5% 상한 · TIER_1 30% 익절 · 1R 무위험 피라미딩
+# [V5.3_G CORE] Open Heat 3.5% · -6% 손절 · +10% 본절잠금 · TIER_1 피라미딩 · 20일저점 청산
 # ==============================================================================
-OPEN_HEAT_MAX_PCT = 0.025       # 계좌 총자산 대비 미보호(1R 미달) 합산 손절 위험 상한 2.5%
-INITIAL_STOP_RISK_PCT = 0.055   # 초기 손절폭 5.5%
-TIER1_1R_TRIM_RATIO = 0.30      # TIER_1 / A+ / 고촉매(85점+) 1R 도달 시 30%만 1차 익절
-DEFAULT_1R_TRIM_RATIO = 0.50    # 일반 TIER_2 1R 도달 시 50% 1차 익절
-PYRAMID_1R_ADD_RATIO = 0.50     # 1R 본절 잠금 직후 무위험 추가 증액 비율 (+50%)
+V53G_VERSION = "V5.3_G"
+OPEN_HEAT_MAX_PCT = 0.035       # 계좌 총자산 대비 미보호(1R 미달) 합산 손절 위험 상한 3.5%
+INITIAL_STOP_RISK_PCT = 0.06    # 초기 손절폭 6.0%
+BE_TRIGGER_PCT_V53 = 0.10       # +10.0% 도달 시 본절(+0.3%) 잠금 (조기 분할 익절 없음)
+TIER1_1R_TRIM_RATIO = 0.00      # [V5.3_G] 조기 부분 익절 폐지 (주도주 100% 추세 추종)
+DEFAULT_1R_TRIM_RATIO = 0.00    # [V5.3_G] 조기 부분 익절 폐지
+PYRAMID_1R_ADD_RATIO = 0.50     # +10% 본절 잠금 직후 TIER_1 전용 무위험 추가 증액 비율 (+50%)
+
+
+def _is_spy_below_50ma_v53(default_bear: bool = False) -> bool:
+    """SPY 종가가 50일 이동평균선(MA50)을 하회하는 본격 하락 국면인지 판별"""
+    try:
+        reg_path = os.path.join("paper_logs", "market_regime.json")
+        if os.path.exists(reg_path):
+            with open(reg_path, encoding="utf-8") as f:
+                reg = json.load(f)
+            if "spy_below_50ma" in reg:
+                return bool(reg["spy_below_50ma"])
+            spy_px = float(reg.get("spy_close", reg.get("spy_price", 0.0)) or 0.0)
+            spy_ma50 = float(reg.get("spy_ma50", reg.get("ma50", 0.0)) or 0.0)
+            if spy_px > 0 and spy_ma50 > 0:
+                return spy_px < spy_ma50
+    except Exception:
+        pass
+    try:
+        import yfinance as yf
+        hist = yf.download("SPY", period="4mo", interval="1d", progress=False, auto_adjust=True)
+        if hist is not None and len(hist) >= 50:
+            c = hist["Close"].iloc[:, 0] if isinstance(hist["Close"], pd.DataFrame) else hist["Close"]
+            return float(c.iloc[-1]) < float(c.rolling(50).mean().iloc[-1])
+    except Exception:
+        pass
+    return default_bear
 
 
 def calc_open_heat_v52(holdings: dict, total_equity: float) -> tuple[float, float, int]:
-    """1R(+5.5%) 본절 잠금(be_armed) 전 포지션들의 합산 손절 위험액($, %)과 종목 수 반환"""
+    """+10.0% 본절 잠금(be_armed) 전 포지션들의 합산 손절 위험액($, %)과 종목 수 반환 (SGOV 제외)"""
     if not isinstance(holdings, dict) or total_equity <= 0:
         return 0.0, 0.0, 0
     heat_usd = 0.0
@@ -41,13 +69,13 @@ def calc_open_heat_v52(holdings: dict, total_equity: float) -> tuple[float, floa
 
 
 def check_open_heat_gate_v52(holdings: dict, total_equity: float, new_alloc_usd: float) -> tuple[bool, str]:
-    """신규 매수 주문 집행 전 Open Heat 2.5% 상한 초과 여부 판정"""
+    """신규 매수 주문 집행 전 Open Heat 3.5% 상한 초과 여부 판정"""
     cur_usd, cur_pct, cnt = calc_open_heat_v52(holdings, total_equity)
     add_risk_usd = max(0.0, float(new_alloc_usd)) * INITIAL_STOP_RISK_PCT
     proj_pct = (cur_usd + add_risk_usd) / max(1.0, float(total_equity))
     if proj_pct > OPEN_HEAT_MAX_PCT + 1e-9:
         return False, (
-            f"BLOCK_OPEN_HEAT_2_5PCT(현재 {cur_pct*100:.2f}%[{cnt}종목] -> "
+            f"BLOCK_OPEN_HEAT_3_5PCT(현재 {cur_pct*100:.2f}%[{cnt}종목] -> "
             f"진입시 {proj_pct*100:.2f}% > {OPEN_HEAT_MAX_PCT*100:.1f}%)"
         )
     return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= {OPEN_HEAT_MAX_PCT*100:.1f}%)"
@@ -60,10 +88,10 @@ def apply_1r_milestone_v52(
     available_cash: float,
 ) -> dict:
     """
-    +5.5%(1R) 최초 도달 시:
-      1) TIER_1(촉매 85점+ / A+) 30% 익절 vs 일반 50% 익절
-      2) BULL 레짐 & 가용현금 충족 시 초기 투입금의 +50% 1회 무위험 피라미딩
-      3) 통합 평단 위(+0.1%)로 본절 스탑 상향 (미증액 시 +0.3% 잠금)
+    [V5.3_G] +10.0% 최초 도달 시:
+      1) 조기 분할 익절 없이 물량 100% 보존 + 본절(+0.3%) 잠금
+      2) TIER_1(촉매 85점+ / A+) & BULL 레짐 & 가용현금 충족 시 초기 투입금의 +50% 1회 무위험 피라미딩
+      3) 통합 평단 위(+0.2%)로 본절 스탑 상향
     """
     shares = float(pos.get("shares", 0.0) or 0.0)
     orig_entry = float(pos.get("entry_price", pos.get("avg_price", exec_price)) or exec_price)
@@ -76,13 +104,8 @@ def apply_1r_milestone_v52(
     cat_score = float(pos.get("catalyst_score", 0.0) or 0.0)
     is_tier1 = (tier_str == "TIER_1") or (grade_str == "A+") or (cat_score >= 85.0)
 
-    trim_ratio = TIER1_1R_TRIM_RATIO if is_tier1 else DEFAULT_1R_TRIM_RATIO
-    trim_shares = round(shares * trim_ratio, 6)
-    trim_proceeds = trim_shares * exec_price
-    rem_shares = max(0.0, shares - trim_shares)
-
     pos["be_armed"] = True
-    cur_stop = float(pos.get("stop_price", orig_entry * 0.945) or (orig_entry * 0.945))
+    cur_stop = float(pos.get("stop_price", orig_entry * 0.94) or (orig_entry * 0.94))
     base_be_stop = round(orig_entry * 1.003, 4)
     pos["stop_price"] = max(cur_stop, base_be_stop)
 
@@ -91,26 +114,26 @@ def apply_1r_milestone_v52(
     already_pyramided = bool(pos.get("pyramided", False))
     add_target_usd = round(init_cost * PYRAMID_1R_ADD_RATIO, 2)
 
-    if (not already_pyramided) and is_bull_regime and rem_shares > 0 and available_cash >= add_target_usd > 0:
+    if is_tier1 and (not already_pyramided) and is_bull_regime and shares > 0 and available_cash >= add_target_usd > 0:
         pyramid_cost = add_target_usd
         pyramid_shares = round(pyramid_cost / exec_price, 6)
-        rem_cost_basis = (rem_shares * orig_entry) + pyramid_cost
-        total_rem_shares = rem_shares + pyramid_shares
+        rem_cost_basis = (shares * orig_entry) + pyramid_cost
+        total_rem_shares = shares + pyramid_shares
         blended_avg = rem_cost_basis / total_rem_shares
-        blended_be_stop = round(blended_avg * 1.001, 4)
+        blended_be_stop = round(blended_avg * 1.002, 4)
 
         pos["shares"] = round(total_rem_shares, 6)
         pos["avg_price"] = round(blended_avg, 4)
         pos["stop_price"] = max(pos["stop_price"], blended_be_stop)
         pos["pyramided"] = True
     else:
-        pos["shares"] = round(rem_shares, 6)
+        pos["shares"] = round(shares, 6)
 
     return {
         "is_tier1": is_tier1,
-        "trim_ratio": trim_ratio,
-        "trim_shares": trim_shares,
-        "trim_proceeds": round(trim_proceeds, 2),
+        "trim_ratio": 0.0,
+        "trim_shares": 0.0,
+        "trim_proceeds": 0.0,
         "pyramided": pyramid_shares > 0,
         "pyramid_shares": pyramid_shares,
         "pyramid_cost": round(pyramid_cost, 2),
@@ -175,7 +198,7 @@ class ExecutionEngine:
 
 
     # ==========================================================================
-    # [V5.2_PRO] Open Heat 2.5% 상한 · TIER_1 30% 익절 · 1R 무위험 피라미딩 메서드
+    # [V5.3_G] Open Heat 3.5% 상한 · TIER_1 30% 익절 · 1R 무위험 피라미딩 메서드
     # ==========================================================================
     def _get_broker_positions_map(self) -> dict:
         if not hasattr(self, "broker"):
@@ -274,15 +297,15 @@ class ExecutionEngine:
             init_c = float(getattr(p, "init_cost_usd", 0.0) or 0.0)
             if init_c <= 0:
                 init_c = sh * avg_px
-            heat_usd += init_c * 0.055
+            heat_usd += init_c * 0.06
             unprotected += 1
-        proj_pct = (heat_usd + max(0.0, float(new_alloc_usd)) * 0.055) / tot_eq
-        if proj_pct > 0.025 + 1e-9:
+        proj_pct = (heat_usd + max(0.0, float(new_alloc_usd)) * 0.06) / tot_eq
+        if proj_pct > 0.035 + 1e-9:
             return False, (
                 f"BLOCK_OPEN_HEAT_2_5PCT(현재 {(heat_usd/tot_eq)*100:.2f}%[{unprotected}종목] -> "
-                f"진입시 {proj_pct*100:.2f}% > 2.5%)"
+                f"진입시 {proj_pct*100:.2f}% > 3.5%)"
             )
-        return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= 2.5%)"
+        return True, f"PASS_OPEN_HEAT({proj_pct*100:.2f}% <= 3.5%)"
 
     def _execute_1r_milestone_v52(self, ticker: str, pos: Position, exec_price: float, eff_regime: str) -> dict:
         orig_avg = float(getattr(pos, "avg_price", exec_price) or exec_price)
@@ -310,24 +333,17 @@ class ExecutionEngine:
                 pass
 
         is_tier1 = (tier_s == "TIER_1") or (tier_s == "A+") or (cat_sc >= 85.0)
-        trim_ratio = 0.30 if is_tier1 else 0.50
-        trim_shares = round(cur_shares * trim_ratio, 6)
 
-        # 1) 1R 차등 1차 익절 집행 (TIER_1 30% vs 일반 50%)
-        if trim_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "sell_market"):
-            trim_tag = f"TAKE_PROFIT_1R_{int(trim_ratio*100)}PCT"
-            self.broker.sell_market(ticker, trim_shares, reason=trim_tag)
-
-        # 2) 기본 본절(+0.3%) 잠금 활성화
+        # 1) [V5.3_G] 조기 분할 익절 없이 물량 100% 보존 + 본절(+0.3%) 잠금 활성화
         self._arm_breakeven_if_needed(pos)
 
-        # 3) BULL 레짐 & 미증액 상태 & 가용현금(SGOV 인출 포함) 충족 시 +50% 무위험 피라미딩
-        rem_shares = float(getattr(pos, "shares", max(0.0, cur_shares - trim_shares)))
+        # 2) [V5.3_G] TIER_1 전용 + BULL 레짐 + 미증액 상태 시 +50% 무위험 피라미딩
+        rem_shares = float(getattr(pos, "shares", cur_shares))
         already_pyr = bool(getattr(pos, "pyramided", False))
         add_usd = round(init_cost * 0.50, 2)
         avail_cash = float(getattr(self.broker, "cash", 0.0) or 0.0) if hasattr(self, "broker") else 0.0
 
-        if (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash < add_usd and add_usd > 0:
+        if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash < add_usd and add_usd > 0:
             if "ensure_cash_from_sgov" in globals() and hasattr(self, "broker"):
                 try:
                     ensure_cash_from_sgov(self.broker, self, required_usd=add_usd * 1.005)
@@ -337,22 +353,23 @@ class ExecutionEngine:
 
         pyr_shares = 0.0
         pyr_cost = 0.0
-        if (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
+        if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
             pyr_shares = round(add_usd / exec_price, 6)
             if pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
-                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_1R_RISK_FREE_50PCT")
+                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_50PCT")
                 pyr_cost = add_usd
                 tot_rem = rem_shares + pyr_shares
                 blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
-                blended_stop = round(blended_avg * 1.001, 4)
+                blended_stop = round(blended_avg * 1.002, 4)
+                pos.shares = round(tot_rem, 6)
                 pos.avg_price = round(blended_avg, 4)
                 pos.stop_price = max(float(pos.stop_price), blended_stop)
                 pos.pyramided = True
 
         return {
             "is_tier1": is_tier1,
-            "trim_ratio": trim_ratio,
-            "trim_shares": trim_shares,
+            "trim_ratio": 0.0,
+            "trim_shares": 0.0,
             "pyramided": pyr_shares > 0,
             "pyramid_shares": pyr_shares,
             "pyramid_cost": pyr_cost,
@@ -410,15 +427,15 @@ class ExecutionEngine:
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
                 if add_qty > 0:
                     ensure_cash_from_sgov(self.broker, self, required_usd=float(add_qty) * float(current_price) * 1.005)
-                    # [V5.2_PRO] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
+                    # [V5.3_G] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
                     _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
                     if not _sq_ok:
-                        print(f'[V5.2_PRO] {ticker} 진입 보류: {_sq_msg}')
+                        print(f'[V5.3_G] {ticker} 진입 보류: {_sq_msg}')
                         return None
-                    # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
+                    # [V5.3_G] 신규 매수 전 계좌 Open Heat 3.5% 상한 검증
                     _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(add_qty) * float(current_price)))
                     if not _oh_ok:
-                        print(f'[V5.2_PRO] {ticker} 진입 보류: {_oh_msg}')
+                        print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                         return None
                     fill_price = self.broker.buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT")
                     if fill_price > 0:
@@ -426,7 +443,7 @@ class ExecutionEngine:
                         pos.shares = round(pos.shares + add_qty, 4)
                         pos.avg_price = total_cost / pos.shares
                         pos.tranche = 2
-                        sepa_1r_stop = round(pos.avg_price * 0.945, 4)
+                        sepa_1r_stop = round(pos.avg_price * 0.94, 4)
                         pos.stop_price = max(pos.stop_price, sepa_1r_stop)
                 return
 
@@ -436,15 +453,16 @@ class ExecutionEngine:
                 self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
                 return
 
-            # 3) 1R(+5.5%) 도달 시 본절(+0.3%) 잠금 활성화
-            if not pos.be_armed and gain_pct >= V50_CFG.breakeven_trigger_pct:
+            # 3) [V5.3_G] +10.0% 도달 시 조기 매도 없이 본절(+0.3%) 잠금 + TIER_1 전용 +50% 피라미딩
+            if not pos.be_armed and gain_pct >= BE_TRIGGER_PCT_V53:
                 self._execute_1r_milestone_v52(ticker, pos, current_price, eff_regime_tick)
-            # 4) 미너비니 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보유
+
+            # 4) 미너비니 8주 보유 룰: 진입 후 10거래일 이내 +15.0% 이상 급등 시 최소 40거래일 보호
             if not pos.eight_week_hold and pos.days_held <= 10 and gain_pct >= 0.15:
                 pos.eight_week_hold = True
                 self._arm_breakeven_if_needed(pos)
 
-            # 4.5) V5.1 +40% 이상 클라이맥스(RVOL 2.5x+) 50% 분할 익절
+            # 5) [V5.3_G] 초고수익(+40% 이상 & 거래량 2.5배 폭발) 클라이맥스 시에만 절반 수익 보존
             _c_hit, _c_msg = check_v51_climax_partial_exit(
                 pos.avg_price, float(locals().get("open_price", 0.0)), current_price,
                 (current_vol / vol_sma50) if vol_sma50 > 0 else 0.0, pos.partial_sold
@@ -455,18 +473,6 @@ class ExecutionEngine:
                     pos.shares = round(pos.shares - _c_qty, 4)
                     pos.partial_sold = True
                     pos.stop_price = max(pos.stop_price, round(pos.avg_price * 1.003, 4))
-
-            # 5) 2R(+11.0%) 강세 속 50% 분할 익절 + 본절 잠금
-            if V50_CFG.partial_2r_ratio > 0 and not pos.partial_sold and gain_pct >= 0.110:
-                sell_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
-                if sell_qty > 0:
-                    self.broker.sell_market(ticker, sell_qty, reason="2R익절")
-                    pos.shares = round(pos.shares - sell_qty, 4)
-                    pos.partial_sold = True
-                    self._arm_breakeven_if_needed(pos)
-                    if pos.shares <= 0:
-                        del self.positions[ticker]
-                        return
 
             # 6) 장중 클라이맥스(소진) 급등 매도: +20% 이상 수익권 + 거래량 2.5배 폭발
             vol_ratio = (projected_vol / vol_sma50) if vol_sma50 > 0 else 1.0
@@ -489,19 +495,19 @@ class ExecutionEngine:
                     trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
                     if trial_qty > 0:
                         ensure_cash_from_sgov(self.broker, self, required_usd=float(trial_qty) * float(current_price) * 1.005)
-                        # [V5.2_PRO] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
+                        # [V5.3_G] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
                         _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
                         if not _sq_ok:
-                            print(f'[V5.2_PRO] {ticker} 진입 보류: {_sq_msg}')
+                            print(f'[V5.3_G] {ticker} 진입 보류: {_sq_msg}')
                             return None
-                        # [V5.2_PRO] 신규 매수 전 계좌 Open Heat 2.5% 상한 검증
+                        # [V5.3_G] 신규 매수 전 계좌 Open Heat 3.5% 상한 검증
                         _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(trial_qty) * float(current_price)))
                         if not _oh_ok:
-                            print(f'[V5.2_PRO] {ticker} 진입 보류: {_oh_msg}')
+                            print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                             return None
                         fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")
                         if fill_price > 0:
-                            sepa_stop = round(fill_price * 0.945, 4)
+                            sepa_stop = round(fill_price * 0.94, 4)
                             raw_stop = float(sig.suggested_stop or 0.0)
                             init_stop = max(raw_stop, sepa_stop) if 0 < raw_stop < fill_price else sepa_stop
                             self.positions[ticker] = Position(
@@ -546,50 +552,33 @@ class ExecutionEngine:
         gain_pct = (c_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
         high_gain_pct = (h_px - pos.avg_price) / pos.avg_price if pos.avg_price > 0 else 0.0
 
-        # 일중 고점 기준 1R 본절잠금 및 8주 보유 룰 동기화
-        if not pos.be_armed and high_gain_pct >= V50_CFG.breakeven_trigger_pct:
-            _trigger_px_1r = round(pos.avg_price * (1.0 + V50_CFG.breakeven_trigger_pct), 4)
-            self._execute_1r_milestone_v52(ticker, pos, _trigger_px_1r, eff_regime_eod)
+        eff_regime_eod = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+        low20_px = float(daily_df["Low"].shift(1).rolling(20).min().iloc[-1]) if len(daily_df) >= 21 else 0.0
+
+        # [V5.3_G] 1. 일중 고점 기준 +10.0% 도달 시 본절(+0.3%) 잠금 + TIER_1 전용 +50% 피라미딩
+        if not pos.be_armed and high_gain_pct >= BE_TRIGGER_PCT_V53:
+            _trigger_px_10 = round(pos.avg_price * (1.0 + BE_TRIGGER_PCT_V53), 4)
+            self._execute_1r_milestone_v52(ticker, pos, _trigger_px_10, eff_regime_eod)
         if not pos.eight_week_hold and pos.days_held <= 10 and high_gain_pct >= 0.15:
             pos.eight_week_hold = True
             self._arm_breakeven_if_needed(pos)
 
-        # 1. 클라이맥스(소진) 고점 매도: +20% 이상 수익권에서 거래량 폭발 급등 또는 대량거래 반전 음봉
-        day_chg_pct = ((c_px - prev_c) / prev_c) if prev_c > 0 else 0.0
-        vol_ratio = (vol / vol_sma50) if vol_sma50 > 0 else 1.0
-        rng = h_px - l_px
-        close_pos = ((c_px - l_px) / rng) if rng > 0 else 0.5
-
-        is_climax_blowoff = (gain_pct >= 0.20 and day_chg_pct >= 0.10 and vol_ratio >= 2.5)
-        is_climax_reversal = (gain_pct >= 0.20 and close_pos <= 0.25 and vol_ratio >= 2.0 and c_px < o_px)
-        if is_climax_blowoff or is_climax_reversal:
-            cause = "클라이맥스(급등)" if is_climax_blowoff else "클라이맥스(반전)"
-            reason = self._build_exit_reason(pos, cause)
+        # [V5.3_G] 2. 터틀 20거래일 최저가(LOW20) 종가 이탈 추세 청산
+        if pos.days_held >= 5 and low20_px > 0 and c_px < low20_px:
+            reason = self._build_exit_reason(pos, "터틀20일저점이탈")
             self.broker.sell_market(ticker, pos.shares, reason=reason)
             del self.positions[ticker]
             return
 
-        # 2. 20MA 종가 이탈 트레일링 (8주 보유 룰 발동 종목은 40거래일 이전 단기 흔들림 무시)
-        can_trail_exit = (not pos.eight_week_hold) or (pos.days_held >= 40)
-        # [V5.0_RAW] SPY BEAR 전환 시 신규(비레거시) 1R 미달 포지션 즉시 SGOV 대피 / 1R+는 20MA 타이트 방어
-        eff_regime_eod = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'))
+        # [V5.3_G] 3. 시장 국면 조건부 방어 청산
+        #   - SPY < 20MA (BEAR): 본절 미확보(not be_armed) 포지션만 즉시 SGOV 대피
+        #   - SPY < 50MA (본격 하락장): 본절 확보(be_armed) 주도주도 개별 20MA 종가 이탈 시 수익 보존 청산
         if eff_regime_eod == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
             if not pos.be_armed:
                 self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
-                return
-            if sma20 > 0 and c_px < sma20:
-                self.broker.sell_market(ticker, pos.shares, reason='BEAR_TIGHT_20MA_EXIT')
-                return
-        # [V5.0_RAW] 무익절 50MA 추세 트레일링 (진입 15거래일 유예 + 8주 룰 보호)
-        if can_trail_exit and pos.days_held >= V50_CFG.trail_50ma_grace_days:
-            if sma50 > 0 and c_px < sma50:
-                reason = self._build_exit_reason(pos, "20MA이탈")
-                self.broker.sell_market(ticker, pos.shares, reason=reason)
                 del self.positions[ticker]
                 return
-
-        # 3. 최대 보유 상한 65거래일 만기 청산
-        if pos.days_held >= 65:
-            reason = self._build_exit_reason(pos, "65일만기")
-            self.broker.sell_market(ticker, pos.shares, reason=reason)
-            del self.positions[ticker]
+            if _is_spy_below_50ma_v53(default_bear=False) and sma20 > 0 and c_px < sma20:
+                self.broker.sell_market(ticker, pos.shares, reason='SPY_BELOW_50MA_BE_20MA_EXIT')
+                del self.positions[ticker]
+                return

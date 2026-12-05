@@ -131,7 +131,7 @@ def build_daily_brief() -> str:
 
     lines = [
         "=" * 94,
-        f" [Minervini V5.2_PRO 일일 브리핑] 기준시각: {updated_kst} KST",
+        f" [Minervini V5.3_G 일일 브리핑] 기준시각: {updated_kst} KST",
         "=" * 94,
         f" 1. 총 평가자산 : ${tot_equity:,.2f} (초기원금 대비 {tot_pnl_usd:>+7.2f}$ / {tot_pnl_pct:>+6.2f}%)",
         f"    - 자산 구성 : 주식 ${equity_val:,.2f} ({equity_val/tot_equity*100 if tot_equity else 0:.1f}%) | "
