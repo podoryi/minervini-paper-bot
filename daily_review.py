@@ -142,9 +142,9 @@ def detect_v41_regime_info(state_regime: str, day_audits: list) -> dict:
             "title": "강세장 정배열 (SPY > 20MA > 50MA)",
             "t1_pct": 15.0,
             "t2_pct": 7.5,
-            "t1_usd": 202.50,
-            "t2_usd": 101.25,
-            "active_desc": "TIER_1 15.0%($202.50) / TIER_2 7.5%($101.25) 정상 가동",
+            "t1_usd": 189.00,
+            "t2_usd": 189.00,
+            "active_desc": "TIER_1 15.0%($189.00) / TIER_2 7.5%($189.00) 정상 가동",
         }
     if reg_code == "NORMAL_BULL":
         return {
@@ -152,18 +152,18 @@ def detect_v41_regime_info(state_regime: str, day_audits: list) -> dict:
             "title": "일반 상승장 (SPY >= 20MA)",
             "t1_pct": 8.0,
             "t2_pct": 4.0,
-            "t1_usd": 108.00,
-            "t2_usd": 54.00,
-            "active_desc": "TIER_1 8.0%($148.50) / TIER_2 4.0%($54.00) 축소 가동",
+            "t1_usd": 148.50,
+            "t2_usd": 148.50,
+            "active_desc": "TIER_1 11.0%($148.50) / TIER_2 11.0%($148.50) 축소 가동",
         }
     return {
         "code": "BEAR",
         "title": "하락·약세장 (SPY < 20MA -> 100% SGOV 방어)",
         "t1_pct": 8.0,
         "t2_pct": 4.0,
-        "t1_usd": 108.00,
-        "t2_usd": 54.00,
-        "active_desc": "신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $148.50 / TIER_2 $54.00)",
+        "t1_usd": 148.50,
+        "t2_usd": 148.50,
+        "active_desc": "신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $148.50 / TIER_2 $148.50)",
     }
 
 
