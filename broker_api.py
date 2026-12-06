@@ -115,7 +115,7 @@ class MockUSBroker:
                 "avg_price": round(float(pos.avg_price), 4),
                 "pivot_price": pos.pivot_price,
                 "stop_price": pos.stop_price,
-                "entry_date": pos.entry_date.isoformat(),
+                "entry_date": (pos.entry_date.isoformat() if hasattr(pos.entry_date, "isoformat") else str(pos.entry_date)),
                 "days_held": pos.days_held,
                 "tranche": pos.tranche,
                 "highest_price": pos.highest_price,
