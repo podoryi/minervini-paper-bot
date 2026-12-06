@@ -203,6 +203,19 @@ class ExecutionEngine:
         return calc_composite_score(rs_raw, rvol_v, rng_v)
 
     def load_watchlist(self, signals: List[ScreenerSignal]):
+        try:
+            from earnings_guard import is_earnings_blackout
+            _clean_sigs = []
+            for _s in (signals or []):
+                _tk = str(getattr(_s, 'ticker', '')).strip().upper()
+                _blk, _rsn = is_earnings_blackout(_tk, window_days=2)
+                if _blk:
+                    print(f'[BLOCK_EARNINGS_WL] {_tk}: {_rsn}')
+                else:
+                    _clean_sigs.append(_s)
+            signals = _clean_sigs
+        except Exception:
+            pass
         filtered = [s for s in signals if s.ticker not in self.positions]
         filtered.sort(key=self._signal_composite_score, reverse=True)
         self.watchlist = {s.ticker: s for s in filtered}
