@@ -73,14 +73,14 @@ def load_universe_data() -> tuple[dict[str, pd.DataFrame], dict]:
     raise RuntimeError("유효한 미국 주식 일봉 유니버스 데이터를 로드하지 못했습니다.")
 
 
-_NASDAQ_META_CACHE: dict[str, dict] | None = None
+_SECTOR_META_CACHE: dict[str, dict] = {}
 
 BIO_SECTOR_INDUSTRY_RE = re.compile(
-    r"(biotech|biopharma|pharmaceutical|drug|therapeutics|bioscience|oncology|genomic|biologic|vaccine|medical research)",
+    r"(biotech|biopharma|pharmaceutical|drug|therapeutics|bioscience|oncology|genomic|biologic|vaccine|medical research|diagnostics\s*&\s*research)",
     re.I,
 )
 BIO_NAME_RE = re.compile(
-    r"\b(Therapeutics|Biosciences?|Biopharma|Pharmaceuticals?|Biotech|Biotechnology|Oncology|Genomics?|Medicines|Diagnostics|Biologics|Immunology|Vaccines?|Pharma|Bio)\b",
+    r"\b(Therapeutics|Biosciences?|Sciences|Biopharma|Pharmaceuticals?|Biotech|Biotechnology|Oncology|Genomics?|Genetics|Medicines|Diagnostics|Biologics|Immunology|Vaccines?|Pharma|Bio)\b",
     re.I,
 )
 BIO_NEWS_RE = re.compile(
@@ -89,55 +89,55 @@ BIO_NEWS_RE = re.compile(
 )
 
 
-def _get_nasdaq_sector_map() -> dict[str, dict]:
-    """NASDAQ 공식 스크리너 API에서 전체 미국 상장사의 실제 섹터·산업군·종목명을 1회 일괄 조회"""
-    global _NASDAQ_META_CACHE
-    if _NASDAQ_META_CACHE is not None:
-        return _NASDAQ_META_CACHE
+def _fetch_ticker_sector_meta(ticker: str) -> dict:
+    """Crumb 인증이 필요 없는 Yahoo Finance Search API로 실제 종목명·섹터·산업군 조회"""
+    tkr = ticker.strip().upper()
+    if tkr in _SECTOR_META_CACHE:
+        return _SECTOR_META_CACHE[tkr]
 
+    import urllib.parse
     import urllib.request
-    out: dict[str, dict] = {}
+
+    meta = {"name": "", "sector": "", "industry": ""}
     try:
-        url = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=12000&download=true"
+        q = urllib.parse.quote(tkr)
+        url = f"https://query2.finance.yahoo.com/v1/finance/search?q={q}&quotesCount=5&newsCount=0"
         req = urllib.request.Request(
             url,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Accept": "application/json, text/plain, */*",
+                "Accept": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        rows = ((payload.get("data") or {}).get("rows")) or []
-        for r in rows:
-            sym = str(r.get("symbol") or "").strip().upper()
-            if sym:
-                out[sym] = {
-                    "name": str(r.get("name") or sym).strip(),
-                    "sector": str(r.get("sector") or "").strip(),
-                    "industry": str(r.get("industry") or "").strip(),
-                }
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for item in data.get("quotes") or []:
+            if str(item.get("symbol") or "").strip().upper() == tkr:
+                meta["name"] = str(item.get("longname") or item.get("shortname") or "").strip()
+                meta["sector"] = str(item.get("sectorDisp") or item.get("sector") or "").strip()
+                meta["industry"] = str(item.get("industryDisp") or item.get("industry") or "").strip()
+                break
     except Exception:
         pass
 
-    _NASDAQ_META_CACHE = out
-    return out
+    _SECTOR_META_CACHE[tkr] = meta
+    return meta
 
 
 def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str, str, str]:
     """
     상위 후보에 한해:
       1) 비보통주(ETF/ETN/펀드) 제외
-      2) NASDAQ 섹터·산업군 및 기업명 기준 바이오텍·제약(Biotechnology/Biopharma) 자동 제외
+      2) 실제 섹터·산업군 및 기업명 기준 바이오텍·제약(Biotechnology/Biopharma) 자동 제외
       3) Yahoo Finance 공식 RSS 헤드라인 기준 임상/FDA 이벤트 및 M&A 피인수 상방 제한 제외
     """
     import urllib.request
     import xml.etree.ElementTree as ET
 
-    n_meta = _get_nasdaq_sector_map().get(ticker.upper(), {})
-    name = str(n_meta.get("name") or meta_info.get("name") or ticker).strip()
-    raw_sector = str(n_meta.get("sector") or meta_info.get("sector") or "").strip()
-    raw_industry = str(n_meta.get("industry") or meta_info.get("industry") or "").strip()
+    y_meta = _fetch_ticker_sector_meta(ticker)
+    name = str(y_meta.get("name") or meta_info.get("name") or ticker).strip()
+    raw_sector = str(y_meta.get("sector") or meta_info.get("sector") or "").strip()
+    raw_industry = str(y_meta.get("industry") or meta_info.get("industry") or "").strip()
     sector_display = raw_sector if raw_sector else "Leading Sector"
 
     # 1) ETF / 펀드 배제
