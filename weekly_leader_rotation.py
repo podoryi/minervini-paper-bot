@@ -29,8 +29,12 @@ ETF_EXCLUDE = {
     "SMH", "SOXX", "IBB", "XBI", "ARKK", "GLD", "SLV", "USO", "UNG",
 }
 
+MAX_PER_INDUSTRY = 3         # 동일 산업군(Industry) 최대 편입 상한 (5종목 중 최대 3종목)
+MIN_MEDIAN_RANGE_PCT = 1.35  # M&A 고착주 배제: 최근 15일 일중 고저 변동폭 중앙값 최소 1.35% 이상
+MIN_BOX_SPAN_PCT = 3.20      # M&A 고착주 배제: 최근 15일 종가 최고-최저 진폭 최소 3.20% 이상
+
 MA_BLOCK_RE = re.compile(
-    r"(acquire|acquisition|acquired|merger|buyout|takeover|tender offer|to be bought|all-cash deal|합병|피인수|공개매수)",
+    r"(acquire|acquisition|acquired|merger|buyout|takeover|tender\s+offer|to\s+be\s+bought|all-cash\s+deal|take-private|going\s+private|private\s+equity|bain\s+capital|strategic\s+alternatives|definitive\s+agreement|합병|피인수|공개매수)",
     re.I,
 )
 
@@ -124,7 +128,7 @@ def _fetch_ticker_sector_meta(ticker: str) -> dict:
     return meta
 
 
-def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str, str, str]:
+def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str, str, str, str]:
     """
     상위 후보에 한해:
       1) 비보통주(ETF/ETN/펀드) 제외
@@ -139,17 +143,18 @@ def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str,
     raw_sector = str(y_meta.get("sector") or meta_info.get("sector") or "").strip()
     raw_industry = str(y_meta.get("industry") or meta_info.get("industry") or "").strip()
     sector_display = raw_sector if raw_sector else "Leading Sector"
+    industry_key = (raw_industry or raw_sector or ticker).strip().lower()
 
     # 1) ETF / 펀드 배제
     if re.search(r"\b(ETF|ETN|Trust|Fund|ProShares|Direxion|iShares|SPDR|Invesco)\b", name, re.I):
-        return False, name, sector_display, f"ETF/펀드 상품 제외: {name}"
+        return False, name, sector_display, industry_key, f"ETF/펀드 상품 제외: {name}"
 
     # 2) 바이오텍·제약 섹터/산업군/법인명 차단
     sec_ind_joined = f"{raw_sector} {raw_industry}".strip()
     if sec_ind_joined and BIO_SECTOR_INDUSTRY_RE.search(sec_ind_joined):
-        return False, name, sector_display, f"바이오텍·제약 산업군 제외 ({raw_industry or raw_sector})"
+        return False, name, sector_display, industry_key, f"바이오텍·제약 산업군 제외 ({raw_industry or raw_sector})"
     if BIO_NAME_RE.search(name):
-        return False, name, sector_display, f"바이오·제약 기업명 제외 ({name[:48]})"
+        return False, name, sector_display, industry_key, f"바이오·제약 기업명 제외 ({name[:48]})"
 
     # 3) Yahoo Finance 공식 RSS 피드 조회 (Crumb 인증 불필요)
     titles = []
@@ -180,20 +185,20 @@ def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str,
     if titles:
         joined = " ".join(titles)
         if BIO_NEWS_RE.search(joined):
-            return False, name, sector_display, f"임상/FDA 바이오 뉴스 제외: {headline[:56]}"
+            return False, name, sector_display, industry_key, f"임상/FDA 바이오 뉴스 제외: {headline[:56]}"
         if MA_BLOCK_RE.search(joined):
-            return False, name, sector_display, f"M&A 피인수 상방 제한 제외: {headline[:56]}"
+            return False, name, sector_display, industry_key, f"M&A 피인수 상방 제한 제외: {headline[:56]}"
 
     # 4) 실적 발표 D-2 ~ D-0 갭하락 위험 종목 자동 제외
     try:
         from earnings_guard import is_earnings_blackout
         eb_blocked, eb_reason = is_earnings_blackout(ticker, window_days=2)
         if eb_blocked:
-            return False, name, sector_display, f"어닝 임박 제외: {eb_reason}"
+            return False, name, sector_display, industry_key, f"어닝 임박 제외: {eb_reason}"
     except Exception:
         pass
 
-    return True, name, sector_display, headline
+    return True, name, sector_display, industry_key, headline
 
 def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, top_n: int = TOP_N) -> list[dict]:
     """
@@ -266,6 +271,12 @@ def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, t
             rng20 = ((float(h_ser.iloc[-30:-10].max()) - float(l_ser.iloc[-30:-10].min())) / c) * 100.0
             contractions = [round(max(rng20, 3.0), 1), round(max(rng10, 1.5), 1), round(max(abs(from_h52_pct), 1.0), 1)]
 
+            # 정량적 M&A 피인수 고착(Flatline) 검출: 최근 15거래일 일중 변동폭 중앙값 & 종가 진폭
+            daily_rng15 = ((h_ser.iloc[-15:] - l_ser.iloc[-15:]) / c_ser.iloc[-15:]) * 100.0
+            range15_med = float(daily_rng15.median())
+            c15 = c_ser.iloc[-15:]
+            box15_span = ((float(c15.max()) - float(c15.min())) / float(c15.mean())) * 100.0
+
             qualified.append({
                 "ticker": tkr,
                 "close": c,
@@ -275,6 +286,8 @@ def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, t
                 "pivot_price": pivot_px,
                 "suggested_stop": stop_px,
                 "contractions": contractions,
+                "range15_med": range15_med,
+                "box15_span": box15_span,
             })
         except Exception:
             continue
@@ -286,17 +299,31 @@ def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, t
     # 전체 유동성 유니버스 대비 3개월 RS 백분위 산출
     arr_3m = np.array(all_3m_returns, dtype=float) if all_3m_returns else np.array([0.0])
 
-    print("[3/4] 상위 후보 질적 검증(ETF 배제 · M&A 피인수 상방 제한 제외) 수행 중...")
+    print(f"[3/4] 상위 후보 질적·분산 검증(바이오/어닝/M&A고착 배제 · 동일산업군 최대 {MAX_PER_INDUSTRY}종목 상한) 수행 중...")
     final_top = []
+    industry_counts: dict[str, int] = {}
     for item in qualified:
         if len(final_top) >= top_n:
             break
         tkr = item["ticker"]
+        if item.get("range15_med", 9.9) < MIN_MEDIAN_RANGE_PCT or item.get("box15_span", 9.9) < MIN_BOX_SPAN_PCT:
+            print(
+                f"   [제외] {tkr}: M&A 주가 고착(Flatline) 의심 "
+                f"(15일 일중변동 중앙값 {item['range15_med']:.2f}% / 박스진폭 {item['box15_span']:.2f}%)"
+            )
+            continue
+
         m_info = meta_map.get(tkr, {}) if isinstance(meta_map, dict) else {}
-        ok, name, sector, headline = check_qualitative_and_meta(tkr, m_info)
+        ok, name, sector, industry_key, headline = check_qualitative_and_meta(tkr, m_info)
         if not ok:
             print(f"   [제외] {tkr}: {headline}")
             continue
+
+        cur_ind_cnt = industry_counts.get(industry_key, 0)
+        if cur_ind_cnt >= MAX_PER_INDUSTRY:
+            print(f"   [분산제외] {tkr}: 동일 산업군('{industry_key}') 최대 {MAX_PER_INDUSTRY}종목 상한 초과")
+            continue
+        industry_counts[industry_key] = cur_ind_cnt + 1
 
         rs_pct = int(np.clip(round((arr_3m < item["ret_3m_pct"]).mean() * 100.0), 90, 99))
         cat_desc = (
