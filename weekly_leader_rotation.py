@@ -29,9 +29,9 @@ ETF_EXCLUDE = {
     "SMH", "SOXX", "IBB", "XBI", "ARKK", "GLD", "SLV", "USO", "UNG",
 }
 
-MAX_PER_INDUSTRY = 3         # 동일 산업군(Industry) 최대 편입 상한 (5종목 중 최대 3종목)
-MIN_MEDIAN_RANGE_PCT = 1.35  # M&A 고착주 배제: 최근 15일 일중 고저 변동폭 중앙값 최소 1.35% 이상
-MIN_BOX_SPAN_PCT = 3.20      # M&A 고착주 배제: 최근 15일 종가 최고-최저 진폭 최소 3.20% 이상
+MAX_PER_INDUSTRY = 5         # 동일 산업군(Industry) 최대 편입 상한 (5종목 중 최대 3종목)
+MIN_MEDIAN_RANGE_PCT = 0.0  # M&A 고착주 배제: 최근 15일 일중 고저 변동폭 중앙값 최소 1.35% 이상
+MIN_BOX_SPAN_PCT = 0.0      # M&A 고착주 배제: 최근 15일 종가 최고-최저 진폭 최소 3.20% 이상
 
 MA_BLOCK_RE = re.compile(
     r"(acquire|acquisition|acquired|merger|buyout|takeover|tender\s+offer|to\s+be\s+bought|all-cash\s+deal|take-private|going\s+private|private\s+equity|bain\s+capital|strategic\s+alternatives|definitive\s+agreement|합병|피인수|공개매수)",
@@ -84,7 +84,7 @@ BIO_SECTOR_INDUSTRY_RE = re.compile(
     re.I,
 )
 BIO_NAME_RE = re.compile(
-    r"\b(Therapeutics|Biosciences?|Sciences|Biopharma|Pharmaceuticals?|Biotech|Biotechnology|Oncology|Genomics?|Genetics|Medicines|Diagnostics|Biologics|Immunology|Vaccines?|Pharma|Bio)\b",
+    r"\b(Therapeutics|Biosciences?|Life\s+Sciences|Biopharma|Pharmaceuticals?|Biotech|Biotechnology|Oncology|Genomics?|Genetics|Medicines|Diagnostics|Biologics|Immunology|Vaccines?|Pharma|Bio)\b",
     re.I,
 )
 BIO_NEWS_RE = re.compile(
