@@ -190,6 +190,8 @@ class ExecutionEngine:
         self.cfg = config
         self.risk_mgr = risk_mgr
         self.broker = broker
+        from order_router import HybridOrderRouter
+        self.router = HybridOrderRouter(self.broker, min_whole_fill_ratio=0.95)
         self.watchlist: Dict[str, ScreenerSignal] = {}
         self.positions: Dict[str, Position] = {}
 

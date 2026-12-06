@@ -994,7 +994,8 @@ def calc_position_sizing(
     """레짐 연동 비중 기준 (소수점 4자리 매수주수, 실투자금, VCP suggested_stop 또는 -5.5%(1R) 손절가) 반환"""
     use_pct = float(alloc_pct) if alloc_pct is not None else float(ALLOC_PCT)
     alloc = equity * use_pct
-    shares = math.floor((alloc / price) * 10000) / 10000.0 if price > 0 else 0.0
+    from order_router import compute_routed_shares as _compute_routed_shares
+    shares = _compute_routed_shares(broker, ticker, alloc, price, min_whole_fill_ratio=0.95)
     invested = round(shares * price, 2)
     if suggested_stop is not None and 0 < float(suggested_stop) < price:
         stop_price = round(float(suggested_stop), 2)

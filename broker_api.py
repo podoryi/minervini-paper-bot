@@ -222,6 +222,22 @@ class MockUSBroker:
         )
         return fill_price
 
+
+    def is_fractionable(self, ticker: str) -> bool:
+        """모의 브로커는 모든 미국 상장 보통주 소수점(0.0001주) 거래 지원"""
+        return True
+
+    def close_position(self, ticker: str, price: float, reason: str = ""):
+        """소수점 잔량 오차 없이 원장 보유 수량 전량 일괄 청산"""
+        tkr = ticker.strip().upper()
+        info = (self.positions or {}).get(tkr)
+        if not info:
+            return None
+        rem_shares = float(info.get("shares", 0.0) if isinstance(info, dict) else getattr(info, "shares", 0.0))
+        if rem_shares <= 0:
+            return None
+        return self.sell_market(ticker=tkr, shares=rem_shares, price=price, reason=reason)
+
     def log_watchlist_snapshot(self, signals: list, regime: str):
         et_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
         kst_str = datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S")
