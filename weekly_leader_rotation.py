@@ -189,15 +189,6 @@ def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str,
         if MA_BLOCK_RE.search(joined):
             return False, name, sector_display, industry_key, f"M&A 피인수 상방 제한 제외: {headline[:56]}"
 
-    # 4) 실적 발표 D-2 ~ D-0 갭하락 위험 종목 자동 제외
-    try:
-        from earnings_guard import is_earnings_blackout
-        eb_blocked, eb_reason = is_earnings_blackout(ticker, window_days=2)
-        if eb_blocked:
-            return False, name, sector_display, industry_key, f"어닝 임박 제외: {eb_reason}"
-    except Exception:
-        pass
-
     return True, name, sector_display, industry_key, headline
 
 def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, top_n: int = TOP_N) -> list[dict]:

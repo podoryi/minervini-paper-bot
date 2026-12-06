@@ -409,14 +409,6 @@ def v32_evaluate_breakout_gate(
     precomputed_rvol: float = 0.0,
     now_ny=None,
 ) -> tuple[bool, str, str]:
-    try:
-        from earnings_guard import is_earnings_blackout
-        _eb_blk, _eb_rsn = is_earnings_blackout(ticker, window_days=2)
-        if _eb_blk:
-            print(f'[BLOCK_EARNINGS_GATE] {ticker}: {_eb_rsn}')
-            return False, f'BLOCK_EARNINGS: {_eb_rsn}'
-    except Exception:
-        pass
     """
     돌파 진입 품질 최종 판정:
       1) 피벗 대비 +2.5% 초과 추격 금지
