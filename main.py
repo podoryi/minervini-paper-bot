@@ -265,6 +265,138 @@ def _apply_v42_vcp_filter(signals: list, universe_data: dict) -> list:
     return signals
 
 
+
+def _load_core_leader_tickers() -> list:
+    import json as _json, os as _os
+    p = _os.path.join("paper_logs", "core_leaders.json")
+    if not _os.path.exists(p):
+        return []
+    try:
+        with open(p, "r", encoding="utf-8-sig") as _f:
+            raw = _json.load(_f)
+        leaders = raw.get("leaders", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+        return [str(x.get("ticker", "")).strip().upper() for x in leaders if isinstance(x, dict) and x.get("ticker")]
+    except Exception:
+        return []
+
+
+def _merge_pinned_core_leaders(signals: list, universe_data: dict, hard_stop_pct: float = 0.060) -> list:
+    import dataclasses as _dc, json as _json, os as _os
+    p = _os.path.join("paper_logs", "core_leaders.json")
+    if not _os.path.exists(p):
+        return signals
+    try:
+        with open(p, "r", encoding="utf-8-sig") as _f:
+            raw = _json.load(_f)
+        leaders = raw.get("leaders", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    except Exception as _e:
+        print(f"[WARN] core_leaders.json 로드 실패: {_e}")
+        return signals
+
+    if not leaders:
+        return signals
+
+    # 기존 signals에서 시그널 데이터클래스 타입 탐색 (없으면 v50_strategy_core에서 탐색)
+    sig_cls = type(signals[0]) if signals else None
+    if sig_cls is None or not _dc.is_dataclass(sig_cls):
+        for _obj in globals().values():
+            if isinstance(_obj, type) and _dc.is_dataclass(_obj):
+                _fnames = {f.name for f in _dc.fields(_obj)}
+                if {"ticker", "pivot_price", "suggested_stop"}.issubset(_fnames):
+                    sig_cls = _obj
+                    break
+    if sig_cls is None or not _dc.is_dataclass(sig_cls):
+        try:
+            import v50_strategy_core as _v50
+            for _obj in vars(_v50).values():
+                if isinstance(_obj, type) and _dc.is_dataclass(_obj):
+                    _fnames = {f.name for f in _dc.fields(_obj)}
+                    if {"ticker", "pivot_price", "suggested_stop"}.issubset(_fnames):
+                        sig_cls = _obj
+                        break
+        except Exception:
+            pass
+
+    if sig_cls is None:
+        print("[WARN] 시그널 데이터클래스를 찾지 못해 core_leaders 병합을 건너뜁니다.")
+        return signals
+
+    existing_map = {str(getattr(s, "ticker", "")).upper(): s for s in signals}
+    pinned_tickers = []
+    pinned_objs = []
+
+    for item in leaders:
+        if not isinstance(item, dict):
+            continue
+        tkr = str(item.get("ticker", "")).strip().upper()
+        if not tkr:
+            continue
+        pinned_tickers.append(tkr)
+
+        if tkr in existing_map:
+            pinned_objs.append(existing_map[tkr])
+            continue
+
+        piv = float(item.get("pivot_price", 0.0) or 0.0)
+        df = universe_data.get(tkr)
+        if df is not None and len(df) >= 6:
+            try:
+                live_piv = round(float(df["High"].iloc[-6:-1].max()), 2)
+                if live_piv > 0:
+                    piv = live_piv
+            except Exception:
+                pass
+        stop_px = round(piv * (1.0 - float(hard_stop_pct)), 2) if piv > 0 else float(item.get("suggested_stop", 0.0) or 0.0)
+
+        kwargs = {}
+        for f in _dc.fields(sig_cls):
+            if f.name == "ticker":
+                kwargs[f.name] = tkr
+            elif f.name == "name":
+                kwargs[f.name] = str(item.get("name", tkr))
+            elif f.name == "pattern_type":
+                kwargs[f.name] = str(item.get("pattern_type", "CORE_LEADER_PIN"))
+            elif f.name == "rs_score":
+                kwargs[f.name] = int(item.get("rs_score", 95))
+            elif f.name == "pivot_price":
+                kwargs[f.name] = piv
+            elif f.name == "suggested_stop":
+                kwargs[f.name] = stop_px
+            elif f.name == "contractions":
+                kwargs[f.name] = list(item.get("contractions", [8.0, 4.0, 2.0]))
+            elif f.name == "fund_summary":
+                kwargs[f.name] = f"CORE_LEADER_PIN | {item.get('sector', 'Leading Sector')} | TIER_1"
+            elif f.name == "llm_note":
+                kwargs[f.name] = "영구 감시 핀(core_leaders.json) — 돌파 시 SPY 20MA 및 거래량 1.5x 게이트 적용"
+            elif f.name == "catalyst_headline":
+                kwargs[f.name] = str(item.get("catalyst", "핵심 주도주 영구 감시 목록"))
+            elif f.default is not _dc.MISSING:
+                kwargs[f.name] = f.default
+            elif f.default_factory is not _dc.MISSING:
+                kwargs[f.name] = f.default_factory()
+            else:
+                if f.type in (int, "int"):
+                    kwargs[f.name] = 0
+                elif f.type in (float, "float"):
+                    kwargs[f.name] = 0.0
+                elif f.type in (bool, "bool"):
+                    kwargs[f.name] = False
+                elif f.type in (list, "list"):
+                    kwargs[f.name] = []
+                elif f.type in (dict, "dict"):
+                    kwargs[f.name] = {}
+                else:
+                    kwargs[f.name] = ""
+
+        pinned_objs.append(sig_cls(**kwargs))
+
+    pinned_set = set(pinned_tickers)
+    rest = [s for s in signals if str(getattr(s, "ticker", "")).upper() not in pinned_set]
+    merged = pinned_objs + rest
+    print(f"[CORE_LEADERS] 영구 감시 핀 {len(pinned_objs)}종목 병합 완료: {', '.join(pinned_tickers)}")
+    return merged
+
+
 def run_daily_screening(
     screener: MinerviniScreener,
     engine: ExecutionEngine,
@@ -277,8 +409,11 @@ def run_daily_screening(
     us_now = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
     print(f"\n[KST {kr_now} | ET {us_now}] 미국장 4대 원칙 + 정량대용지표 주도주 스크리닝 시작...")
 
+    _pinned_tkrs = _load_core_leader_tickers()
+    _all_tickers = list(dict.fromkeys(list(tickers) + _pinned_tkrs))
+    _force_keep = list(dict.fromkeys(list(engine.positions.keys()) + _pinned_tkrs))
     universe_data, index_df = load_us_market_data_fast(
-        tickers, screener.cfg, held_tickers=list(engine.positions.keys())
+        _all_tickers, screener.cfg, held_tickers=_force_keep
     )
 
     for t, df in universe_data.items():
@@ -307,6 +442,7 @@ def run_daily_screening(
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
     signals = _apply_v42_vcp_filter(signals, universe_data)
+    signals = _merge_pinned_core_leaders(signals, universe_data, screener.cfg.hard_stop_pct)
     engine.load_watchlist(signals)
     broker.log_watchlist_snapshot(signals, screener.cfg.market_regime)
     try:
