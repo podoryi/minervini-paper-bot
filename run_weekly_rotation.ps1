@@ -1,5 +1,5 @@
 param(
-    [switch]$DryRun,
+    [switch]$Apply,
     [switch]$GitPush
 )
 chcp 65001 > $null
@@ -7,7 +7,11 @@ chcp 65001 > $null
 Set-Location C:\Users\podor\minervini_bot
 
 $pyArgs = @("weekly_leader_rotation.py")
-if ($DryRun) { $pyArgs += "--dry-run" }
-if ($GitPush) { $pyArgs += "--git-push" }
+if (-not $Apply) {
+    $pyArgs += "--dry-run"
+}
+if ($GitPush) {
+    $pyArgs += "--git-push"
+}
 
 python @pyArgs
