@@ -158,8 +158,8 @@ def detect_audit_regime(raw_rows: list) -> dict:
     if code == "STRONG_BULL":
         return {"code": "STRONG_BULL", "label": "강세장 정배열 (TIER_1 $202.50 / TIER_2 $101.25)", "t1_slot": 202.50, "t2_slot": 101.25}
     if code == "NORMAL_BULL":
-        return {"code": "NORMAL_BULL", "label": "일반 상승장 (TIER_1 $108.00 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
-    return {"code": "BEAR", "label": "하락·약세장 (신규매수 차단 100% SGOV | 가상슬롯 TIER_1 $108.00 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
+        return {"code": "NORMAL_BULL", "label": "일반 상승장 (TIER_1 $148.50 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
+    return {"code": "BEAR", "label": "하락·약세장 (신규매수 차단 100% SGOV | 가상슬롯 TIER_1 $148.50 / TIER_2 $54.00)", "t1_slot": 108.00, "t2_slot": 54.00}
 
 
 def load_dedup_breakout_signals(target_session: str = "") -> tuple[list, list]:

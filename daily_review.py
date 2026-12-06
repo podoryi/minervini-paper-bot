@@ -154,7 +154,7 @@ def detect_v41_regime_info(state_regime: str, day_audits: list) -> dict:
             "t2_pct": 4.0,
             "t1_usd": 108.00,
             "t2_usd": 54.00,
-            "active_desc": "TIER_1 8.0%($108.00) / TIER_2 4.0%($54.00) 축소 가동",
+            "active_desc": "TIER_1 8.0%($148.50) / TIER_2 4.0%($54.00) 축소 가동",
         }
     return {
         "code": "BEAR",
@@ -163,7 +163,7 @@ def detect_v41_regime_info(state_regime: str, day_audits: list) -> dict:
         "t2_pct": 4.0,
         "t1_usd": 108.00,
         "t2_usd": 54.00,
-        "active_desc": "신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $108.00 / TIER_2 $54.00)",
+        "active_desc": "신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $148.50 / TIER_2 $54.00)",
     }
 
 
