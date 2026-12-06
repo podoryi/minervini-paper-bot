@@ -73,39 +73,103 @@ def load_universe_data() -> tuple[dict[str, pd.DataFrame], dict]:
     raise RuntimeError("유효한 미국 주식 일봉 유니버스 데이터를 로드하지 못했습니다.")
 
 
+_NASDAQ_META_CACHE: dict[str, dict] | None = None
+
+BIO_SECTOR_INDUSTRY_RE = re.compile(
+    r"(biotech|biopharma|pharmaceutical|drug|therapeutics|bioscience|oncology|genomic|biologic|vaccine|medical research)",
+    re.I,
+)
+BIO_NAME_RE = re.compile(
+    r"\b(Therapeutics|Biosciences?|Biopharma|Pharmaceuticals?|Biotech|Biotechnology|Oncology|Genomics?|Medicines|Diagnostics|Biologics|Immunology|Vaccines?|Pharma|Bio)\b",
+    re.I,
+)
+BIO_NEWS_RE = re.compile(
+    r"\b(Phase\s*[123I]{1,3}|FDA|clinical\s+trial|biotech|biopharma|therapeutics|oncology|patient\s+dosing|primary\s+endpoint|PDUFA|NDA|BLA|orphan\s+drug)\b",
+    re.I,
+)
+
+
+def _get_nasdaq_sector_map() -> dict[str, dict]:
+    """NASDAQ 공식 스크리너 API에서 전체 미국 상장사의 실제 섹터·산업군·종목명을 1회 일괄 조회"""
+    global _NASDAQ_META_CACHE
+    if _NASDAQ_META_CACHE is not None:
+        return _NASDAQ_META_CACHE
+
+    import urllib.request
+    out: dict[str, dict] = {}
+    try:
+        url = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=12000&download=true"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept": "application/json, text/plain, */*",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        rows = ((payload.get("data") or {}).get("rows")) or []
+        for r in rows:
+            sym = str(r.get("symbol") or "").strip().upper()
+            if sym:
+                out[sym] = {
+                    "name": str(r.get("name") or sym).strip(),
+                    "sector": str(r.get("sector") or "").strip(),
+                    "industry": str(r.get("industry") or "").strip(),
+                }
+    except Exception:
+        pass
+
+    _NASDAQ_META_CACHE = out
+    return out
+
+
 def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str, str, str]:
     """
-    상위 후보에 한해 (1) 비보통주(ETF/ETN) 키워드 배제, (2) Yahoo RSS 및 yfinance 뉴스로
-    M&A 피인수 상방 제한 제외 (401 Invalid Crumb 유발하는 tk.info 호출 제거)
+    상위 후보에 한해:
+      1) 비보통주(ETF/ETN/펀드) 제외
+      2) NASDAQ 섹터·산업군 및 기업명 기준 바이오텍·제약(Biotechnology/Biopharma) 자동 제외
+      3) Yahoo Finance 공식 RSS 헤드라인 기준 임상/FDA 이벤트 및 M&A 피인수 상방 제한 제외
     """
     import urllib.request
     import xml.etree.ElementTree as ET
 
-    name = str(meta_info.get("name") or ticker)
-    sector = str(meta_info.get("sector") or "Leading Sector")
-    if re.search(r"\b(ETF|ETN|Trust|Fund|ProShares|Direxion|iShares|SPDR|Invesco)\b", name, re.I):
-        return False, name, sector, f"ETF/펀드 상품 제외: {name}"
+    n_meta = _get_nasdaq_sector_map().get(ticker.upper(), {})
+    name = str(n_meta.get("name") or meta_info.get("name") or ticker).strip()
+    raw_sector = str(n_meta.get("sector") or meta_info.get("sector") or "").strip()
+    raw_industry = str(n_meta.get("industry") or meta_info.get("industry") or "").strip()
+    sector_display = raw_sector if raw_sector else "Leading Sector"
 
+    # 1) ETF / 펀드 배제
+    if re.search(r"\b(ETF|ETN|Trust|Fund|ProShares|Direxion|iShares|SPDR|Invesco)\b", name, re.I):
+        return False, name, sector_display, f"ETF/펀드 상품 제외: {name}"
+
+    # 2) 바이오텍·제약 섹터/산업군/법인명 차단
+    sec_ind_joined = f"{raw_sector} {raw_industry}".strip()
+    if sec_ind_joined and BIO_SECTOR_INDUSTRY_RE.search(sec_ind_joined):
+        return False, name, sector_display, f"바이오텍·제약 산업군 제외 ({raw_industry or raw_sector})"
+    if BIO_NAME_RE.search(name):
+        return False, name, sector_display, f"바이오·제약 기업명 제외 ({name[:48]})"
+
+    # 3) Yahoo Finance 공식 RSS 피드 조회 (Crumb 인증 불필요)
     titles = []
-    # 1) Yahoo Finance 공식 종목별 RSS 피드 조회 (Crumb 인증 불필요)
     try:
         rss_url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=US&lang=en-US"
         req = urllib.request.Request(rss_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=5) as resp:
             xml_bytes = resp.read()
         root = ET.fromstring(xml_bytes)
-        for item in root.findall(".//item/title")[:5]:
+        for item in root.findall(".//item/title")[:6]:
             if item.text and item.text.strip():
                 titles.append(item.text.strip())
     except Exception:
         pass
 
-    # 2) RSS가 비어 있을 경우 yfinance news 보조 조회
     if not titles:
         try:
             import yfinance as yf
             raw_news = yf.Ticker(ticker).news or []
-            for n in raw_news[:5]:
+            for n in raw_news[:6]:
                 t = n.get("title") or (n.get("content") or {}).get("title") or ""
                 if t and t.strip():
                     titles.append(t.strip())
@@ -115,10 +179,12 @@ def check_qualitative_and_meta(ticker: str, meta_info: dict) -> tuple[bool, str,
     headline = titles[0] if titles else ""
     if titles:
         joined = " ".join(titles)
+        if BIO_NEWS_RE.search(joined):
+            return False, name, sector_display, f"임상/FDA 바이오 뉴스 제외: {headline[:56]}"
         if MA_BLOCK_RE.search(joined):
-            return False, name, sector, f"M&A 피인수 상방 제한 제외: {headline[:60]}"
+            return False, name, sector_display, f"M&A 피인수 상방 제한 제외: {headline[:56]}"
 
-    return True, name, sector, headline
+    return True, name, sector_display, headline
 
 def screen_top_leaders(universe_data: dict[str, pd.DataFrame], meta_map: dict, top_n: int = TOP_N) -> list[dict]:
     """
