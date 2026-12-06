@@ -281,7 +281,7 @@ def _load_core_leader_tickers() -> list:
 
 
 def _merge_pinned_core_leaders(signals: list, universe_data: dict, hard_stop_pct: float = 0.060) -> list:
-    import dataclasses as _dc, json as _json, os as _os
+    import dataclasses as _dc, json as _json, os as _os, sys as _sys
     p = _os.path.join("paper_logs", "core_leaders.json")
     if not _os.path.exists(p):
         return signals
@@ -296,26 +296,31 @@ def _merge_pinned_core_leaders(signals: list, universe_data: dict, hard_stop_pct
     if not leaders:
         return signals
 
-    # 기존 signals에서 시그널 데이터클래스 타입 탐색 (없으면 v50_strategy_core에서 탐색)
-    sig_cls = type(signals[0]) if signals else None
-    if sig_cls is None or not _dc.is_dataclass(sig_cls):
-        for _obj in globals().values():
-            if isinstance(_obj, type) and _dc.is_dataclass(_obj):
-                _fnames = {f.name for f in _dc.fields(_obj)}
-                if {"ticker", "pivot_price", "suggested_stop"}.issubset(_fnames):
-                    sig_cls = _obj
-                    break
-    if sig_cls is None or not _dc.is_dataclass(sig_cls):
-        try:
-            import v50_strategy_core as _v50
-            for _obj in vars(_v50).values():
+    # 기존 signals 또는 프로젝트 내 모든 로컬 모듈에서 시그널 데이터클래스 자동 탐색
+    sig_cls = type(signals[0]) if (signals and _dc.is_dataclass(signals[0])) else None
+    if sig_cls is None:
+        base_dir = _os.path.abspath(_os.path.dirname(__file__))
+        candidates = []
+        search_spaces = [list(globals().values())]
+        for _mod in list(_sys.modules.values()):
+            _mfile = getattr(_mod, "__file__", "") or ""
+            if _mfile and _os.path.abspath(_mfile).startswith(base_dir):
+                search_spaces.append(list(vars(_mod).values()))
+        for _space in search_spaces:
+            for _obj in _space:
                 if isinstance(_obj, type) and _dc.is_dataclass(_obj):
                     _fnames = {f.name for f in _dc.fields(_obj)}
-                    if {"ticker", "pivot_price", "suggested_stop"}.issubset(_fnames):
-                        sig_cls = _obj
-                        break
-        except Exception:
-            pass
+                    if "ticker" in _fnames and ("pivot_price" in _fnames or "suggested_stop" in _fnames):
+                        candidates.append(_obj)
+        if candidates:
+            candidates.sort(
+                key=lambda c: (
+                    {"ticker", "pivot_price", "suggested_stop"}.issubset({f.name for f in _dc.fields(c)}),
+                    len(_dc.fields(c)),
+                ),
+                reverse=True,
+            )
+            sig_cls = candidates[0]
 
     if sig_cls is None:
         print("[WARN] 시그널 데이터클래스를 찾지 못해 core_leaders 병합을 건너뜁니다.")
@@ -393,9 +398,8 @@ def _merge_pinned_core_leaders(signals: list, universe_data: dict, hard_stop_pct
     pinned_set = set(pinned_tickers)
     rest = [s for s in signals if str(getattr(s, "ticker", "")).upper() not in pinned_set]
     merged = pinned_objs + rest
-    print(f"[CORE_LEADERS] 영구 감시 핀 {len(pinned_objs)}종목 병합 완료: {', '.join(pinned_tickers)}")
+    print(f"[CORE_LEADERS] 영구 감시 핀 {len(pinned_objs)}종목 병합 완료 ({sig_cls.__name__}): {', '.join(pinned_tickers)}")
     return merged
-
 
 def run_daily_screening(
     screener: MinerviniScreener,
