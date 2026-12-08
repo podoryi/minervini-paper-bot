@@ -22,32 +22,10 @@
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
     "has_catalyst": true,
     "tier": "TIER_1",
-    "pinned_core_leader": true
-  },
-  {
-    "ticker": "SGRY",
-    "name": "Surgery Partners, Inc.",
-    "exchange": "NASD",
-    "pattern_type": "WEEKLY_ROTATION_TOP5_VCP",
-    "close": 108.9,
-    "pivot_price": 26.77,
-    "suggested_stop": 25.16,
-    "rs_score": 99,
-    "contractions": [
-      43.7,
-      3.6,
-      2.8
-    ],
-    "vol_dryup_days": 3,
-    "sector": "Unknown",
-    "fund_grade": "A+",
-    "priority_score": 130,
-    "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+143.5% | 매출YoY:+58.1% [PEAD갭+·어닝D-80] | VCP:40점(VDU:0.91)",
-    "catalyst_headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
-    "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
-    "has_catalyst": true,
-    "tier": "TIER_1",
-    "pinned_core_leader": true
+    "pinned_core_leader": true,
+    "catalyst_tier": "TIER_1",
+    "catalyst_score": 100.0,
+    "catalyst_eval_summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "ZS",
@@ -72,7 +50,10 @@
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
     "has_catalyst": true,
     "tier": "TIER_1",
-    "pinned_core_leader": true
+    "pinned_core_leader": true,
+    "catalyst_tier": "TIER_1",
+    "catalyst_score": 100.0,
+    "catalyst_eval_summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "TENB",
@@ -97,7 +78,10 @@
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
     "has_catalyst": true,
     "tier": "TIER_1",
-    "pinned_core_leader": true
+    "pinned_core_leader": true,
+    "catalyst_tier": "TIER_1",
+    "catalyst_score": 100.0,
+    "catalyst_eval_summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "S",
@@ -122,7 +106,10 @@
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
     "has_catalyst": true,
     "tier": "TIER_1",
-    "pinned_core_leader": true
+    "pinned_core_leader": true,
+    "catalyst_tier": "TIER_1",
+    "catalyst_score": 100.0,
+    "catalyst_eval_summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "KNSA",
@@ -145,7 +132,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+143.5% | 매출YoY:+58.1% [PEAD갭+·어닝D-80] | VCP:40점(VDU:0.91)",
     "catalyst_headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 매출 가이던스 상향 및 기관 매수세 유입 본격화",
-    "has_catalyst": true
+    "has_catalyst": true,
+    "catalyst_tier": "TIER_1",
+    "catalyst_score": 100.0,
+    "catalyst_eval_summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "AXGN",
@@ -168,7 +158,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+300.0% | 매출YoY:+26.2% [PEAD갭+·어닝D-80] | VCP:71점(VDU:0.76)",
     "catalyst_headline": "Axogen (AXGN) vs. IART and SYK: Can Nerve Repair Become the Next Major Surgical Growth Market?",
     "llm_note": "[유형: 반복업사이클 | 가이던스: 언급없음] 모멘텀 강세 및 시장 확장성 기대감 유효",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "TIER_2",
+    "catalyst_score": 64.0,
+    "catalyst_eval_summary": "[TIER_2 64점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+26%(+10), 이익+300%(+10), PEAD갭(+10), RS96(+10), 실적발표직후[D-80](+15)"
   },
   {
     "ticker": "FROG",
@@ -191,7 +184,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:흑자전환 | 매출YoY:+30.9% [PEAD갭+·어닝D-68] | VCP:40점(VDU:1.02)",
     "catalyst_headline": "JFrog's 2027 Outlook: Strong Enterprise Adoption Signals a Widening Moat",
     "llm_note": "[유형: 반복업사이클 | 가이던스: 상향] AI 도입 가속화로 인한 강력한 기업 고객 성장세 확인",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "TIER_2",
+    "catalyst_score": 58.0,
+    "catalyst_eval_summary": "[TIER_2 58점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+31%(+10), 흑자전환(+10), PEAD갭(+10), RS96(+10), 고성장PEAD하한보장(TIER_2)"
   },
   {
     "ticker": "CROX",
@@ -214,7 +210,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+67.4% | 매출YoY:+4.6% [PEAD갭+·어닝D-68] | VCP:47점(VDU:1.03)",
     "catalyst_headline": "Crocs' Sandals Grow Double Digits: How Big Is the Opportunity?",
     "llm_note": "[유형: 반복업사이클 | 가이던스: 상향] 샌들 매출 급증 및 강력한 매수 등급 상향에 따른 추세 강화",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 39.0,
+    "catalyst_eval_summary": "[NOISE 39점] 일반공시/뉴스 · 기본가중(0.90x) | 이익+67%(+10), PEAD갭(+10), RS95(+10)"
   },
   {
     "ticker": "HAE",
@@ -237,7 +236,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+23.5% | 매출YoY:+9.3% [PEAD갭+·어닝D-61] | VCP:65점(VDU:0.76)",
     "catalyst_headline": "Haemonetics Gains 50.8% Year to Date: What's Driving the Rally?",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 신제품 모멘텀과 실적 성장이 주도하는 추세적 상승",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 19.0,
+    "catalyst_eval_summary": "[NOISE 19점] 일반공시/뉴스 · 기본가중(0.90x) | PEAD갭(+10)"
   },
   {
     "ticker": "REGN",
@@ -260,7 +262,10 @@
     "fund_summary": "등급:A+(130점) | 섹터:Unknown | 흑자 | 이익YoY:+35.5% | 매출YoY:+36.3% [PEAD갭+·어닝D-54] | VCP:62점(VDU:1.07)",
     "catalyst_headline": "Sector Update: Healthcare Stocks Gain Late Afternoon",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 언급없음] 3분기 호실적과 기관 매수세 유입으로 추세 상승 전환",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 29.0,
+    "catalyst_eval_summary": "[NOISE 29점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+36%(+10), PEAD갭(+10)"
   },
   {
     "ticker": "TBBB",
@@ -283,7 +288,10 @@
     "fund_summary": "등급:B(110점) | 섹터:Consumer Defensive | 적자 | 이익YoY:N/A | 매출YoY:+40.3% [PEAD갭+·선행2Q가속·어닝D-96] | VCP:43점(VDU:0.83)",
     "catalyst_headline": "BBB Foods (TBBB) Adds 603 Stores In Mexico, Is It Still 22% Below Fair Value?",
     "llm_note": "[유형: 반복업사이클 | 가이던스: 상향] 공격적 점포 확장으로 실적 성장 가속화 기대",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 0.0,
+    "catalyst_eval_summary": "[NOISE 0점] SEO_NOISE · SEO노이즈제외 | 추정치상향(+15), 매출+40%(+10), PEAD갭(+10), RS97(+10), 실적발표직후[D-96](+15)"
   },
   {
     "ticker": "TGTX",
@@ -306,7 +314,10 @@
     "fund_summary": "등급:B(105점) | 섹터:Healthcare | 흑자 | 이익YoY:-85.6% | 매출YoY:+60.7% [컨센서스상향·선행2Q가속·어닝D-86] | VCP:60점(VDU:0.93)",
     "catalyst_headline": "TG Therapeutics Shares Rise on 61% Sales Jump, $1 Billion Revenue Guidance",
     "llm_note": "[유형: 실적서프라이즈/인허가수주 | 가이던스: 상향] 매출 61% 급증 및 브리움비 투약 간소화 승인 기대감",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "TIER_2",
+    "catalyst_score": 59.0,
+    "catalyst_eval_summary": "[TIER_2 59점] 일반공시/뉴스 · 기본가중(0.90x) | 추정치상향(+15), 매출+61%(+10), RS97(+10), 실적발표직후[D-86](+15)"
   },
   {
     "ticker": "CBRL",
@@ -329,7 +340,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:흑자전환 | 매출YoY:+3.7% [어닝D-88] | VCP:40점(VDU:1.35)",
     "catalyst_headline": "3 Consumer-Centric Stocks to Consider After Earnings: CBRL, FIVE, TCOM",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 언급없음] 어닝 서프라이즈 및 투자의견 상향으로 모멘텀 발생",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 44.0,
+    "catalyst_eval_summary": "[NOISE 44점] 일반공시/뉴스 · 기본가중(0.90x) | 흑자전환(+10), RS99(+10), 실적발표직후[D-88](+15)"
   },
   {
     "ticker": "HNGE",
@@ -352,7 +366,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:흑자전환 | 매출YoY:+52.4% [어닝D-66] | VCP:50점(VDU:0.81)",
     "catalyst_headline": "Hinge Health CEO Daniel Perez at HLTH USA Expanding into Migraine + GI Care",
     "llm_note": "[유형: 반복업사이클 | 가이던스: 상향] 144% 급등 후 조정 거친 강한 모멘텀 유지",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 39.0,
+    "catalyst_eval_summary": "[NOISE 39점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+52%(+10), 흑자전환(+10), RS98(+10)"
   },
   {
     "ticker": "AVPT",
@@ -375,7 +392,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:+33.3% | 매출YoY:+19.5% [어닝D-82] | VCP:65점(VDU:0.82)",
     "catalyst_headline": "Is AvePoint, Inc. (NASDAQ:AVPT) an Emerging AI Infrastructure Play Under $25?",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] AI 파트너십 강화 및 실적 가이던스 상향 모멘텀",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 34.0,
+    "catalyst_eval_summary": "[NOISE 34점] 일반공시/뉴스 · 기본가중(0.90x) | RS95(+10), 실적발표직후[D-82](+15)"
   },
   {
     "ticker": "APLE",
@@ -398,7 +418,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:+23.8% | 매출YoY:+6.5% [어닝D-79] | VCP:62점(VDU:1.65)",
     "catalyst_headline": "Is Apple Hospitality REIT (APLE) Fully Valued Following Strong Results And Higher Guidance?",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 견조한 실적 기반 주가 상승 추세 지속",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 9.0,
+    "catalyst_eval_summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
   },
   {
     "ticker": "RVTY",
@@ -421,7 +444,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:+40.0% | 매출YoY:+4.3% [어닝D-58] | VCP:73점(VDU:0.56)",
     "catalyst_headline": "Is Revvity (RVTY) Fully Priced After Its Margin Outlook Lift?",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] 마진 개선에 따른 펀더멘털 강화와 주가 모멘텀 반영",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 9.0,
+    "catalyst_eval_summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
   },
   {
     "ticker": "PCTY",
@@ -444,7 +470,10 @@
     "fund_summary": "등급:A+(100점) | 섹터:Unknown | 흑자 | 이익YoY:+24.4% | 매출YoY:+12.0% [어닝D-62] | VCP:55점(VDU:0.94)",
     "catalyst_headline": "PCTY Q3 CY2026 deep dive: AI-driven product launches fuel revenue and outlook boost",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] AI 기반 신제품 매출 성장 및 가이던스 상향 호재",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 9.0,
+    "catalyst_eval_summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
   },
   {
     "ticker": "NAVN",
@@ -467,7 +496,10 @@
     "fund_summary": "등급:B(60점) | 섹터:Unknown | 적자 | 이익YoY:N/A | 매출YoY:+35.4% [어닝D-4] | VCP:47점(VDU:1.26)",
     "catalyst_headline": "Navan Becomes First TMC to Offer British Airways’ Latest NDC Connection",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 상향] TD Cowen의 성장 가속 전망 및 주도주 등극 기대감",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 0.0,
+    "catalyst_eval_summary": "[NOISE 0점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+35%(+10), 어닝임박차단(D-4)"
   },
   {
     "ticker": "DHT",
@@ -490,6 +522,9 @@
     "fund_summary": "등급:ADR(50점) | 섹터:Unknown | 적자 | 이익YoY:N/A | 매출YoY:N/A [어닝D-60] | VCP:58점(VDU:0.70)",
     "catalyst_headline": "Steering Profits: How Supertankers Capitalize on Global Friction",
     "llm_note": "[유형: 실적서프라이즈 | 가이던스: 언급없음] 스팟 운임 급등에 따른 분기 사상 최대 실적 달성",
-    "has_catalyst": true
+    "has_catalyst": false,
+    "catalyst_tier": "NOISE",
+    "catalyst_score": 19.0,
+    "catalyst_eval_summary": "[NOISE 19점] 일반공시/뉴스 · 기본가중(0.90x) | RS96(+10)"
   }
 ]
