@@ -19,3 +19,18 @@ backups/
 paper_logs/*.pkl
 paper_logs/*.log
 paper_logs/*.bak_*
+
+# Local backups, experiments & runtime caches (keep locally, ignore in git)
+_backup_*/
+*.bak*
+exp*.py
+sim_*.py
+patch_*.py
+fix_*.py
+apply_*.py
+check_*.py
+inspect_*.py
+live_board.py
+morning_brief.py
+paper_logs/*_cache.json
+paper_logs/daily_brief_latest.txt
