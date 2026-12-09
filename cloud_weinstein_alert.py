@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 cloud_weinstein_alert.py (Buy + Sell Integrated Edition)
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import yfinance as yf
 
 DEFAULT_WATCHLIST = [
-    "NTSK", "SGRY", "ZS", "TENB", "S", "KNSA", "AXGN", "FROG", "CROX", "HAE",
+    "NTSK", "ZS", "TENB", "S", "KNSA", "AXGN", "FROG", "CROX", "HAE",
     "REGN", "TBBB", "TGTX", "CBRL", "HNGE", "AVPT", "APLE", "RVTY", "PCTY", "NAVN", "DHT"
 ]
 
