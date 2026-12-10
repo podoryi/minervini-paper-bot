@@ -1,13 +1,13 @@
-name: WEINSTEIN_W Cloud Scanner
+﻿name: WEINSTEIN_W Cloud Scanner
 
 on:
   schedule:
-    # 23:25 KST (14:25 UTC) - 개장 직전 레짐 및 피벗 점검
+    # 23:25 KST (14:25 UTC, 월~금) - 개장 직전 레짐 및 피벗 점검
     - cron: '25 14 * * 1-5'
-    # 00:30 KST (15:30 UTC) - 장 초반 골든타임 돌파 스캔
-    - cron: '30 15 * * 1-5'
-    # 05:50 KST (20:50 UTC) - 정규장 마감 직전 확정 종가 점검
-    - cron: '50 20 * * 1-5'
+    # 00:35 KST (15:35 UTC, 화~토) - 장 초반 골든타임 U자형 돌파 스캔
+    - cron: '35 15 * * 2-6'
+    # 06:15 KST (21:15 UTC, 화~토) - 미국 월~금 정규장 마감(06:00 KST) 직후 확정 종가 스캔
+    - cron: '15 21 * * 2-6'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install yfinance pandas numpy
+        run: pip install yfinance pandas numpy tzdata
 
       - name: Run WEINSTEIN_W Scanner
         run: python cloud_weinstein_alert.py
