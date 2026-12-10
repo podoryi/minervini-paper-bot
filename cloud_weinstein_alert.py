@@ -1,7 +1,9 @@
 ﻿import json
+import time
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import pandas as pd
 import yfinance as yf
 
 DEFAULT_WATCHLIST = [
@@ -19,7 +21,6 @@ def get_intraday_u_weight() -> tuple[bool, float]:
     if mins <= 0 or mins >= 390:
         return False, 1.0
 
-    # 미국 주식 U자형 일중 누적 거래량 분포 구간 보간 (총 390분)
     if mins <= 60:
         w = max(0.05, 0.28 * (mins / 60.0))
     elif mins <= 150:
@@ -36,6 +37,38 @@ def format_rvol(raw_rvol: float, is_intraday: bool, u_weight: float) -> str:
     proj = raw_rvol / u_weight
     fire = " 🔥" if proj >= 1.30 else ""
     return f"`{raw_rvol:.2f}x` (예상 `{proj:.2f}x`{fire})"
+
+def fetch_market_data(symbols: list[str]) -> dict[str, pd.DataFrame]:
+    """1차 일괄 yf.download 후 누락·오류 종목은 단건 yf.Ticker().history()로 최대 2회 재조회"""
+    data_map: dict[str, pd.DataFrame] = {}
+    bulk = yf.download(
+        symbols, period="1y", interval="1d",
+        group_by="ticker", progress=False, auto_adjust=False
+    )
+
+    for sym in symbols:
+        try:
+            sub = bulk[sym] if isinstance(bulk.columns, pd.MultiIndex) else bulk
+            sub = sub.dropna(subset=["Close"])
+            if len(sub) >= 5:
+                data_map[sym] = sub
+        except Exception:
+            pass
+
+    missing = [s for s in symbols if s not in data_map]
+    for sym in missing:
+        for _ in range(2):
+            try:
+                time.sleep(1.5)
+                hist = yf.Ticker(sym).history(period="1y", interval="1d", auto_adjust=False)
+                hist = hist.dropna(subset=["Close"])
+                if len(hist) >= 5:
+                    data_map[sym] = hist
+                    break
+            except Exception:
+                continue
+
+    return data_map
 
 def load_watchlist_meta() -> list[dict]:
     wl_path = Path("paper_logs/active_watchlist.json")
@@ -71,9 +104,13 @@ def run_scan() -> None:
     hold_tickers = [h["ticker"].upper() for h in holdings if h.get("ticker")]
 
     all_syms = list(dict.fromkeys(["SPY"] + tickers + hold_tickers))
-    df = yf.download(all_syms, period="1y", interval="1d", group_by="ticker", progress=False, auto_adjust=False)
+    data_map = fetch_market_data(all_syms)
 
-    spy = df["SPY"].dropna(subset=["Close"])
+    spy = data_map.get("SPY")
+    if spy is None or len(spy) < 120:
+        write_summary(f"### WEINSTEIN_W 클라우드 매매 리포트 ({now_kst})\n- ⚠️ `SPY` 시세 조회 실패로 스캔을 보류합니다.")
+        return
+
     spy_px = float(spy["Close"].iloc[-1])
     spy_150 = float(spy["Close"].rolling(150, min_periods=120).mean().iloc[-1])
     is_bull = spy_px >= spy_150
@@ -93,7 +130,10 @@ def run_scan() -> None:
         for h in holdings:
             tkr = h.get("ticker", "").upper()
             avg_px = float(h.get("avg_price", 0.0))
-            sub = df[tkr].dropna(subset=["Close"])
+            sub = data_map.get(tkr)
+            if sub is None or len(sub) < 120:
+                lines.append(f"- **{tkr}**: 시세 재조회 실패 (수동 확인 필요)")
+                continue
             c = float(sub["Close"].iloc[-1])
             ma150 = float(sub["Close"].rolling(150, min_periods=120).mean().iloc[-1])
             pnl = (c / avg_px - 1) * 100 if avg_px > 0 else 0.0
@@ -101,14 +141,17 @@ def run_scan() -> None:
             lines.append(f"- **{tkr}**: 현재 `${c:.2f}` (평단 `${avg_px:.2f}`, `{pnl:+.2f}%` / 150MA `${ma150:.2f}`) → {status}")
     lines.append("")
 
-    # [파트 2] 감시 워치리스트 TOP 10 현재가 · 피벗가 · 손절가 표 (레짐 무관 항상 기록)
+    # [파트 2] 감시 워치리스트 TOP 10 현재가 · 피벗가 · 손절가 표
     lines.append("#### 📋 감시 워치리스트 TOP 10 현황 (피벗 · 손절 기준선)")
     lines.append("| 순위 | 티커 | 현재가($) | 피벗가($) | 피벗 대비 | 손절가(-8%) | RVOL (U자형 예상) | 어닝 일정 |")
     lines.append("| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
     for idx, tkr in enumerate(tickers[:10], start=1):
         try:
-            sub = df[tkr].dropna(subset=["Close", "High", "Volume"])
+            sub = data_map.get(tkr)
+            if sub is None:
+                raise ValueError("No data after fallback")
+            sub = sub.dropna(subset=["Close", "High", "Volume"])
             c = float(sub["Close"].iloc[-1])
             vol = float(sub["Volume"].iloc[-1])
             avg_vol = float(sub["Volume"].iloc[:-1].tail(50).mean())
@@ -127,7 +170,7 @@ def run_scan() -> None:
             lines.append(f"| {idx} | **{tkr}** | - | - | - | - | - | 조회오류 |")
     lines.append("")
 
-    # [파트 3] 신규 돌파 매수 후보 리스트 (실제 확정 RVOL >= 1.30x 기준 유지)
+    # [파트 3] 신규 돌파 매수 후보 리스트 (확정 RVOL >= 1.30x 기준 유지)
     lines.append("#### 🟢 신규 매수 후보 리스트")
     if not is_bull:
         lines.append("> **매수 보류:** `SPY < 150MA` 하락장 방어 구간이므로 신규 매수를 전면 차단합니다.")
@@ -136,7 +179,12 @@ def run_scan() -> None:
         for tkr in tickers:
             if tkr in hold_tickers:
                 continue
-            sub = df[tkr].dropna(subset=["Close", "High", "Volume"])
+            sub = data_map.get(tkr)
+            if sub is None:
+                continue
+            sub = sub.dropna(subset=["Close", "High", "Volume"])
+            if len(sub) < 120:
+                continue
             c = float(sub["Close"].iloc[-1])
             ma150 = float(sub["Close"].rolling(150, min_periods=120).mean().iloc[-1])
             piv50 = float(sub["High"].iloc[:-1].tail(50).max())
