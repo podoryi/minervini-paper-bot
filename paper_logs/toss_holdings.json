@@ -1,13 +1,6 @@
 ﻿{
-    "updated_at":  "2026-12-11 13:11 +09:00ST",
+    "updated_at":  "2026-12-11 13:12 +09:00ST",
     "holdings":  [
-                     {
-                         "ticker":  "KNSA",
-                         "shares":  4.036182,
-                         "avg_price":  111.603,
-                         "stop_price":  102.67,
-                         "entry_date":  "2026-12-11",
-                         "updated_at":  "2026-12-11 13:11 +09:00ST"
-                     }
+
                  ]
 }
