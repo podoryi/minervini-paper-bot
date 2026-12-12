@@ -81,6 +81,27 @@ class DecisionAuditLoggerTests(unittest.TestCase):
             {"PRICE_NOT_ABOVE_PIVOT", "BREAKOUT_VOLUME_BELOW_THRESHOLD"},
         )
 
+    def test_dedupe_is_scoped_to_scan_cycle(self):
+        now = datetime(2026, 12, 12, 10, 0, tzinfo=ZoneInfo("America/New_York"))
+        common = {
+            "stage": "SCREEN_RS",
+            "event": "CANDIDATE_PASSED",
+            "outcome": "PASS",
+            "ticker": "ABC",
+            "reason_code": "RS_PERCENTILE_PASSED",
+            "now": now,
+            "dedupe_key": ("CANDIDATE_PASSED", "RS_PERCENTILE_PASSED"),
+        }
+        self.logger.set_scan_id("scan-a")
+        self.assertTrue(self.logger.record(**common))
+        self.assertFalse(self.logger.record(**common))
+        self.logger.set_scan_id("scan-b")
+        self.assertTrue(self.logger.record(**common))
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["scan_id"] for row in rows], ["scan-a", "scan-b"])
+        self.assertEqual([row["seq_no"] for row in rows], ["1", "2"])
+
     def test_scan_rows_preserve_stage_outcome_and_extra_metrics(self):
         written = self.logger.record_scan_rows(
             [{
