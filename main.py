@@ -1,4 +1,5 @@
 from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear, should_defer_sgov_parking, get_v51_effective_slot_pct
+from decision_audit import DecisionAuditLogger
 
 def _load_local_dotenv() -> None:
     import os as _os
@@ -445,9 +446,99 @@ def run_daily_screening(
     )
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
+    audit = getattr(engine, "audit_logger", None)
+    if audit is None:
+        audit = DecisionAuditLogger()
+        engine.audit_logger = audit
+    audit_now = datetime.now(US_TZ)
+    audit.record(
+        stage="SCREEN_CONTEXT", event="SCREENING_RUN_COMPLETED", outcome="INFO",
+        reason_code="DAILY_SCREENING_CONTEXT",
+        market_regime=screener.cfg.market_regime,
+        current_price=spy_close, open_positions_count=len(engine.positions),
+        max_positions_setting=screener.cfg.max_positions,
+        initial_position_pct=screener.cfg.initial_position_pct,
+        reason_detail=(
+            f"SPY close={spy_close:.4f}; SMA20={spy_sma20:.4f}; "
+            f"SMA50={spy_sma50:.4f}; SMA200={spy_sma200:.4f}; "
+            f"V50 regime={v50_reg}; universe_rows={len(universe_data)}"
+        ),
+        now=audit_now,
+        dedupe_key=("DAILY_SCREENING_CONTEXT",),
+    )
+    audit.record_scan_rows(
+        getattr(screener, "last_scan_audit", []),
+        regime=screener.cfg.market_regime,
+        now=audit_now,
+    )
+
+    raw_signal_tickers = {str(s.ticker).upper() for s in signals}
     signals = _apply_v42_vcp_filter(signals, universe_data)
     signals = _merge_pinned_core_leaders(signals, universe_data, screener.cfg.hard_stop_pct)
+    merged_signal_tickers = {str(s.ticker).upper() for s in signals}
+    for ticker in sorted(merged_signal_tickers - raw_signal_tickers):
+        audit.record(
+            stage="SCREEN_PINNED", event="CORE_LEADER_ADDED", outcome="PASS",
+            ticker=ticker, reason_code="CORE_LEADER_PIN_MERGED",
+            market_regime=screener.cfg.market_regime, now=audit_now,
+            dedupe_key=("CORE_LEADER_PIN_MERGED",),
+        )
+
+    # The existing config exposes a fractional position-allocation value under
+    # max_positions, while RiskManager.can_enter compares it to an integer count.
+    # Record the resulting semantics without changing the live rule.
+    try:
+        configured_limit = float(screener.cfg.max_positions)
+        if not configured_limit.is_integer():
+            effective_count_limit = (
+                int(configured_limit) + (1 if configured_limit > int(configured_limit) else 0)
+            )
+            audit.record(
+                stage="CONFIG_AUDIT", event="CONFIG_SEMANTIC_WARNING", outcome="WARN",
+                reason_code="NON_INTEGER_MAX_POSITIONS_USED_AS_COUNT",
+                reason_detail=(
+                    "RiskManager.can_enter compares len(positions) >= cfg.max_positions. "
+                    f"Configured value={configured_limit}; effective maximum count under "
+                    f"that comparison={effective_count_limit}. No strategy setting was changed."
+                ),
+                market_regime=screener.cfg.market_regime,
+                max_positions_setting=configured_limit,
+                open_positions_count=len(engine.positions),
+                now=audit_now,
+                dedupe_key=("NON_INTEGER_MAX_POSITIONS_USED_AS_COUNT", str(configured_limit)),
+            )
+    except (TypeError, ValueError):
+        audit.record(
+            stage="CONFIG_AUDIT", event="CONFIG_SEMANTIC_WARNING", outcome="WARN",
+            reason_code="INVALID_MAX_POSITIONS_SETTING",
+            reason_detail="cfg.max_positions could not be converted to a numeric value.",
+            market_regime=screener.cfg.market_regime,
+            now=audit_now, dedupe_key=("INVALID_MAX_POSITIONS_SETTING",),
+        )
+
     engine.load_watchlist(signals)
+    for signal in signals:
+        ticker = str(signal.ticker).upper()
+        if ticker in engine.positions:
+            audit.record(
+                stage="WATCHLIST", event="WATCHLIST_FILTERED", outcome="BLOCKED",
+                ticker=ticker, reason_code="ALREADY_HELD",
+                market_regime=screener.cfg.market_regime,
+                open_positions_count=len(engine.positions),
+                now=audit_now, dedupe_key=("ALREADY_HELD",),
+            )
+        elif ticker in engine.watchlist:
+            audit.record(
+                stage="WATCHLIST", event="WATCHLIST_LOADED", outcome="PASS",
+                ticker=ticker, reason_code="READY_FOR_INTRADAY_MONITOR",
+                market_regime=screener.cfg.market_regime,
+                pivot_price=signal.pivot_price,
+                current_price=signal.close,
+                open_positions_count=len(engine.positions),
+                max_positions_setting=screener.cfg.max_positions,
+                initial_position_pct=screener.cfg.initial_position_pct,
+                now=audit_now, dedupe_key=("READY_FOR_INTRADAY_MONITOR",),
+            )
     broker.log_watchlist_snapshot(signals, screener.cfg.market_regime)
     try:
         from dataclasses import asdict as _asdict
@@ -510,6 +601,17 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
     elapsed_ratio = max(elapsed_min / session_length, 0.05)
     live_data = yf.download(tickers=active_tickers, period="1d", interval="1m", group_by="ticker", progress=False)
     if live_data is None or live_data.empty:
+        audit = getattr(engine, "audit_logger", None)
+        if audit:
+            for ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                    outcome="BLOCKED", ticker=ticker,
+                    reason_code="LIVE_MARKET_DATA_UNAVAILABLE",
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now, dedupe_key=("LIVE_MARKET_DATA_UNAVAILABLE",),
+                )
         return
 
     # 동일 섹터 최대 2종목 쏠림 제한을 위한 현재 보유 섹터 집계
@@ -522,6 +624,16 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
 
     for ticker in active_tickers:
         if ticker not in universe_data:
+            audit = getattr(engine, "audit_logger", None)
+            if audit and ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                    outcome="BLOCKED", ticker=ticker,
+                    reason_code="TICKER_MISSING_FROM_DAILY_UNIVERSE_DATA",
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now, dedupe_key=("TICKER_MISSING_FROM_DAILY_UNIVERSE_DATA",),
+                )
             continue
         try:
             df_daily = universe_data[ticker]
@@ -538,6 +650,15 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
                 t_live = live_data[ticker].dropna(subset=["Close"])
 
             if t_live.empty:
+                audit = getattr(engine, "audit_logger", None)
+                if audit and ticker in engine.watchlist:
+                    audit.record(
+                        stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                        outcome="BLOCKED", ticker=ticker,
+                        reason_code="NO_VALID_INTRADAY_BARS",
+                        market_regime=getattr(engine.cfg, "market_regime", ""),
+                        now=us_now, dedupe_key=("NO_VALID_INTRADAY_BARS",),
+                    )
                 continue
 
             open_price = float(t_live["Open"].iloc[0])
@@ -550,10 +671,34 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
             # 신규 진입 종목 방어: (1) 개장 첫 10분간 시가 위 양봉 필수 (2) 동일 섹터 최대 2종목 제한
             if ticker not in engine.positions:
                 if elapsed_min < 10 and curr_price <= open_price:
+                    audit = getattr(engine, "audit_logger", None)
+                    if audit and ticker in engine.watchlist:
+                        audit.record(
+                            stage="INTRADAY_GATE", event="ENTRY_EVALUATION_BLOCKED",
+                            outcome="BLOCKED", ticker=ticker,
+                            reason_code="OPENING_10M_NOT_ABOVE_OPEN",
+                            current_price=curr_price, open_price=open_price,
+                            market_regime=getattr(engine.cfg, "market_regime", ""),
+                            open_positions_count=len(engine.positions),
+                            now=us_now, dedupe_key=("OPENING_10M_NOT_ABOVE_OPEN",),
+                        )
                     continue
                 sig_obj = engine.watchlist.get(ticker)
                 sec = getattr(sig_obj, "sector", "Unknown") if sig_obj else "Unknown"
                 if sec != "Unknown" and sector_counts.get(sec, 0) >= 2:
+                    audit = getattr(engine, "audit_logger", None)
+                    if audit and ticker in engine.watchlist:
+                        audit.record(
+                            stage="INTRADAY_GATE", event="ENTRY_EVALUATION_BLOCKED",
+                            outcome="BLOCKED", ticker=ticker,
+                            reason_code="SECTOR_CONCENTRATION_LIMIT",
+                            reason_detail=f"sector={sec}; held_in_sector={sector_counts.get(sec, 0)}; limit=2",
+                            current_price=curr_price, open_price=open_price,
+                            sector=sec, sector_open_positions=sector_counts.get(sec, 0),
+                            market_regime=getattr(engine.cfg, "market_regime", ""),
+                            open_positions_count=len(engine.positions),
+                            now=us_now, dedupe_key=("SECTOR_CONCENTRATION_LIMIT", sec),
+                        )
                     continue
 
             before_cnt = len(engine.positions)
