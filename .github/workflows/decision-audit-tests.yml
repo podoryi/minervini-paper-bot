@@ -10,6 +10,8 @@ jobs:
   unit-tests:
     name: Paper safety tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONIOENCODING: utf-8
     strategy:
       fail-fast: false
       matrix:
