@@ -32,6 +32,6 @@ jobs:
           git check-ignore -q paper_logs/audit_health.json
           git check-ignore -q paper_logs/process_health.json
       - name: Compile modified strategy modules
-        run: python -m py_compile decision_audit.py process_health.py broker_api.py screener.py execution_engine.py main.py
+        run: python -m py_compile decision_audit.py process_health.py paper_health_check.py broker_api.py screener.py execution_engine.py main.py
       - name: Run logger and paper broker audit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
