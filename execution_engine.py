@@ -550,7 +550,7 @@ class ExecutionEngine:
             vol_ratio = (projected_vol / vol_sma50) if vol_sma50 > 0 else 1.0
             if gain_pct >= 0.25 and vol_ratio >= 2.5 and current_price > prev_high5:
                 reason = self._build_exit_reason(pos, "클라이맥스(급등)")
-                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
                 del self.positions[ticker]
             return
 
@@ -847,7 +847,7 @@ class ExecutionEngine:
         #   - SPY < 50MA (본격 하락장): 본절 확보(be_armed) 주도주도 개별 20MA 종가 이탈 시 수익 보존 청산
         if eff_regime_eod == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
             if not pos.be_armed:
-                self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
+                self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
                 del self.positions[ticker]
                 return
             if _is_spy_below_50ma_v53(default_bear=False) and sma20 > 0 and c_px < sma20:
