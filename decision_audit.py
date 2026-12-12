@@ -25,6 +25,7 @@ FIELDS = [
     "schema_version", "event_id", "decision_id", "client_order_id", "fill_id",
     "event_time_kst", "event_time_et", "event_time_utc",
     "session_date_et", "run_id", "scan_id",
+    "seq_no", "dropped_since_last_ok", "dropped_total",
     "stage", "event", "outcome",
     "reason_code", "reason_detail", "ticker", "market_regime",
     "strategy_source", "current_price", "open_price", "pivot_price",
@@ -53,8 +54,15 @@ class DecisionAuditLogger:
     def __init__(self, path: str | os.PathLike[str] = "paper_logs/decision_audit.csv",
                  run_id: str | None = None):
         self.path = Path(path)
+        self.health_path = self.path.with_name("audit_health.json")
         self.run_id = run_id or uuid.uuid4().hex
         self.current_scan_id = ""
+        self._seq_no = 0
+        self._last_successful_seq_no = 0
+        self._dropped_since_last_ok = 0
+        self._dropped_total = 0
+        self._last_error = ""
+        self._last_error_utc = ""
         self._seen: set[tuple[str, ...]] = set()
         self._lock = Lock()
         self._schema_ready = True
@@ -115,6 +123,49 @@ class DecisionAuditLogger:
                     pass
             raise
 
+    def _write_health_snapshot(self, status: str) -> None:
+        """Best-effort atomic sidecar so trailing log failures survive process exit."""
+        try:
+            previous = {"schema_version": "1.0", "runs": []}
+            if self.health_path.is_file():
+                with self.health_path.open("r", encoding="utf-8") as handle:
+                    loaded = json.load(handle)
+                if isinstance(loaded, dict):
+                    previous = loaded
+            runs = [
+                item for item in previous.get("runs", [])
+                if str(item.get("run_id", "")) != self.run_id
+            ]
+            runs.append({
+                "run_id": self.run_id,
+                "status": status,
+                "last_attempted_seq_no": self._seq_no,
+                "last_successful_seq_no": self._last_successful_seq_no,
+                "dropped_since_last_ok": self._dropped_since_last_ok,
+                "dropped_total": self._dropped_total,
+                "last_error": self._last_error,
+                "last_error_utc": self._last_error_utc,
+                "updated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            })
+            payload = {"schema_version": "1.0", "runs": runs[-100:]}
+            temp_path = None
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=str(self.health_path.resolve().parent),
+                prefix=".audit_health_", suffix=".tmp", delete=False,
+            ) as target:
+                temp_path = target.name
+                json.dump(payload, target, ensure_ascii=False, indent=2)
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(temp_path, self.health_path)
+        except Exception:
+            # Health telemetry is also fail-open; it must never affect trading.
+            try:
+                if "temp_path" in locals() and temp_path and os.path.exists(temp_path):
+                    os.remove(temp_path)
+            except OSError:
+                pass
+
     def record(
         self,
         *,
@@ -128,12 +179,11 @@ class DecisionAuditLogger:
         dedupe_key: tuple[Any, ...] | None = None,
         **context: Any,
     ) -> bool:
-        """Append one event. Returns False for duplicate or non-fatal I/O error."""
+        """Append one event. I/O failure is recorded in memory and a sidecar."""
+        seq_assigned = False
         try:
             timestamp = now or datetime.now(timezone.utc)
             if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                # Naive datetimes are interpreted in US/Eastern because callers
-                # pass the monitor's ET clock.
                 timestamp = timestamp.replace(tzinfo=ET)
             timestamp_et = timestamp.astimezone(ET)
             timestamp_kst = timestamp.astimezone(KST)
@@ -142,18 +192,24 @@ class DecisionAuditLogger:
                 key = tuple(str(x) for x in (
                     timestamp_et.date().isoformat(), stage, ticker, *dedupe_key
                 ))
+
             with self._lock:
+                if key is not None and key in self._seen:
+                    return False
+
+                # Every non-deduplicated attempt consumes a sequence number,
+                # including failed writes. The next successful row exposes gaps.
+                self._seq_no += 1
+                seq_assigned = True
                 if not self._schema_ready:
                     self._ensure_schema()
                     self._schema_ready = True
-                if key is not None and key in self._seen:
-                    return False
 
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 exists = self.path.exists() and self.path.stat().st_size > 0
                 row = {field: "" for field in FIELDS}
                 row.update({
-                    "schema_version": "1.2",
+                    "schema_version": "1.3",
                     "event_id": uuid.uuid4().hex,
                     "event_time_kst": timestamp_kst.isoformat(timespec="seconds"),
                     "event_time_et": timestamp_et.isoformat(timespec="seconds"),
@@ -161,6 +217,9 @@ class DecisionAuditLogger:
                     "session_date_et": timestamp_et.date().isoformat(),
                     "run_id": self.run_id,
                     "scan_id": self.current_scan_id,
+                    "seq_no": self._seq_no,
+                    "dropped_since_last_ok": self._dropped_since_last_ok,
+                    "dropped_total": self._dropped_total,
                     "stage": stage,
                     "event": event,
                     "outcome": outcome,
@@ -172,7 +231,8 @@ class DecisionAuditLogger:
                     if name in row and name not in {
                         "schema_version", "event_id", "event_time_kst",
                         "event_time_et", "event_time_utc", "session_date_et",
-                        "run_id", "scan_id",
+                        "run_id", "scan_id", "seq_no",
+                        "dropped_since_last_ok", "dropped_total",
                         "stage", "event", "outcome", "reason_code",
                         "reason_detail", "ticker",
                     }:
@@ -192,11 +252,24 @@ class DecisionAuditLogger:
                     writer.writerow(row)
                     handle.flush()
                     os.fsync(handle.fileno())
+
                 if key is not None:
                     self._seen.add(key)
+                had_drops = self._dropped_since_last_ok > 0
+                self._last_successful_seq_no = self._seq_no
+                self._dropped_since_last_ok = 0
+                if had_drops:
+                    self._write_health_snapshot("RECOVERED_WITH_DROPS")
                 return True
-        except Exception:
-            # Auditing must never block or alter an entry/exit decision.
+        except Exception as exc:
+            if seq_assigned:
+                with self._lock:
+                    self._dropped_since_last_ok += 1
+                    self._dropped_total += 1
+                    self._last_error = f"{type(exc).__name__}: {str(exc)[:400]}"
+                    self._last_error_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    self._write_health_snapshot("DEGRADED")
+            # The strategy must continue even if both audit outputs fail.
             return False
 
     def record_scan_rows(self, rows: list[dict[str, Any]], *,
