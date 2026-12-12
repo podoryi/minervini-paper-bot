@@ -302,6 +302,12 @@ def auto_park_sgov_if_bear(
     if shares <= 0:
         return 0.0
 
+    before_sgov_shares = 0.0
+    broker_holdings = getattr(broker, "holdings", {})
+    if isinstance(broker_holdings, dict):
+        before_sgov_shares = float(
+            broker_holdings.get("SGOV", {}).get("shares", 0.0)
+        )
     fill_px = broker.buy_market(
         "SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px,
         defer_state_save=engine is not None,
@@ -309,14 +315,25 @@ def auto_park_sgov_if_bear(
     if fill_px and fill_px > 0 and engine is not None:
         try:
             from execution_engine import Position
-            from datetime import datetime
+            after_sgov_shares = float(
+                getattr(broker, "holdings", {}).get("SGOV", {}).get("shares", 0.0)
+            )
+            actual_added_shares = after_sgov_shares - before_sgov_shares
+            if actual_added_shares <= 0:
+                raise BrokerPersistenceError(
+                    "SGOV buy returned a fill price but broker holdings did not increase."
+                )
             if "SGOV" in engine.positions:
                 pos = engine.positions["SGOV"]
-                tot_sh = pos.shares + shares
-                pos.avg_price = (pos.avg_price * pos.shares + fill_px * shares) / tot_sh
-                pos.shares = round(tot_sh, 4)
+                total_shares = pos.shares + actual_added_shares
+                pos.avg_price = (
+                    (pos.avg_price * pos.shares) + (fill_px * actual_added_shares)
+                ) / total_shares
+                pos.shares = round(total_shares, 4)
             else:
-                engine.positions["SGOV"] = _build_sgov_position(Position, fill_px, shares)
+                engine.positions["SGOV"] = _build_sgov_position(
+                    Position, fill_px, actual_added_shares
+                )
             if hasattr(broker, "save_engine_positions"):
                 broker.save_engine_positions(engine)
         except BrokerPersistenceError:
@@ -377,12 +394,18 @@ def ensure_cash_from_sgov(
         defer_state_save=engine is not None,
     )
     if fill_px and fill_px > 0:
-        if sgov_pos is not None and engine is not None and hasattr(engine, "positions"):
-            rem = round(float(sgov_pos.shares) - sell_shares, 4)
-            if rem <= 0.0001:
+        if engine is not None and hasattr(engine, "positions"):
+            after_sgov_shares = float(
+                getattr(broker, "holdings", {}).get("SGOV", {}).get("shares", 0.0)
+            )
+            if after_sgov_shares <= 0.0001:
                 engine.positions.pop("SGOV", None)
+            elif sgov_pos is not None:
+                sgov_pos.shares = round(after_sgov_shares, 4)
             else:
-                sgov_pos.shares = rem
+                raise BrokerPersistenceError(
+                    "SGOV sell filled but the engine has no corresponding strategy position."
+                )
         if hasattr(broker, "save_engine_positions"):
             broker.save_engine_positions(engine)
 
