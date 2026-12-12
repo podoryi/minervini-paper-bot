@@ -1,0 +1,68 @@
+# Paper Strategy Decision Audit
+
+Status: **opt-in observation log; trading decisions unchanged**.
+
+## Purpose
+
+The audit log records why a symbol passes or fails each screening stage, why an
+intraday entry does not trigger or is blocked, and whether requested buys/sells
+match the quantities actually reflected in the paper broker's holdings.
+
+The audit layer is diagnostic only. It does not place orders, change position
+sizes, change stops, override gates, or estimate hypothetical lost profits.
+
+## Runtime output
+
+The logger appends to:
+
+```text
+paper_logs/decision_audit.csv
+```
+
+The existing `.gitignore` rule `paper_logs/*.csv` keeps the generated account
+and decision history local. Do not force-add raw decision, fill, account, or
+market data logs to GitHub.
+
+## Recorded decision stages
+
+| Stage | Events / reason examples |
+|---|---|
+| Screening | RS pass/reject summary; Stage 2 failure; no VCP/Power Play; fundamental/catalyst gate rejection; final signal accepted |
+| Watchlist | Signal loaded for intraday monitoring; already-held symbol excluded |
+| Intraday gates | Live data absent; first 10 minutes fail; sector concentration cap |
+| Entry trigger | Price below pivot; price above max chase; breakout volume below threshold; price+volume breakout |
+| Entry guards | Sector/earnings block; maximum positions; re-entry cooldown; zero size; squat/CLV filter; open-heat cap |
+| Entry execution | Broker fill / no fill; requested quantity versus broker holdings change |
+| Add execution | Pyramiding request and actual holdings change |
+| Exit execution | Stop, bear evacuation, trend, climax, or other exit reason; requested quantity versus actual holdings change |
+| Configuration audit | Non-integer `cfg.max_positions` when it is compared to an integer position count |
+
+## Important configuration observation
+
+`TradingConfig.max_positions` currently returns 0.14 in BULL, 0.11 in CAUTION,
+and 0.00 in BEAR. `RiskManager.can_enter` compares the integer
+`open_positions_count` directly against this value.
+
+Under that existing comparison, the effective maximum count is one when the
+value is positive and below one, and zero when the value is zero. The audit log
+records this semantic mismatch. **This branch does not correct it or change
+strategy behavior.** Review the intended slot-count and position-weight
+contracts separately before changing the live rule.
+
+## Interpretation boundaries
+
+- `ENTRY_NOT_TRIGGERED` means price/volume conditions were not satisfied at an
+  observed evaluation. It does not mean a profitable trade was missed.
+- `ENTRY_BLOCKED` means the breakout trigger passed but a downstream guard
+  rejected the entry.
+- `ENTRY_ORDER_FILLED`, `ADD_ORDER_FILLED`, and `EXIT_ORDER_FILLED` are
+  paper-broker events, not evidence of a real broker fill.
+- Quantity reconciliation is based on the paper broker's current holdings map.
+- Data/feed exceptions are logged as errors, but this does not guarantee every
+  possible scanner/data-source failure can be reconstructed.
+- The audit does not calculate implementation shortfall, slippage leakage,
+  counterfactual P&L, or recoverable trading losses.
+
+The generated CSV is local and append-only. Review it with the separate
+`clv-control-center/decision_audit_report.py` summary tool when a log and a
+matching `paper_trades.csv` are available.
