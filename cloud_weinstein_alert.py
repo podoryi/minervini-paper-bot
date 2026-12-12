@@ -1,4 +1,4 @@
-﻿import json
+import json
 import time
 from pathlib import Path
 from datetime import datetime
@@ -78,6 +78,29 @@ def load_watchlist_meta() -> list[dict]:
         if items:
             return [it if isinstance(it, dict) else {"ticker": str(it)} for it in items]
     return [{"ticker": t} for t in DEFAULT_WATCHLIST]
+
+
+def calc_spy_regime_streak(spy_df):
+    c = spy_df["Close"].dropna()
+    m = c.rolling(150).mean().dropna()
+    regime_gate = calc_spy_regime_streak(spy_df)
+    common = c.index.intersection(m.index)
+    if len(common) == 0:
+        return "??? ??"
+    c_vals = c.loc[common].tolist()
+    m_vals = m.loc[common].tolist()
+    is_bull = c_vals[-1] >= m_vals[-1]
+    streak = 0
+    for cv, mv in zip(reversed(c_vals), reversed(m_vals)):
+        if (cv >= mv) == is_bull:
+            streak += 1
+        else:
+            break
+    if is_bull:
+        if streak == 1:
+            return "BULL ?? 1?? ? 1??($450) ???? ?? ??"
+        return f"BULL ?? {streak}?? ? ? ??(?? 3?? ? $1,350) ??"
+    return f"BEAR ?? {streak}?? ? ?? ?? ?? ?? (100% SGOV)"
 
 def load_holdings() -> list[dict]:
     h_path = Path("paper_logs/toss_holdings.json")
@@ -209,4 +232,3 @@ def run_scan() -> None:
 
 if __name__ == "__main__":
     run_scan()
-
