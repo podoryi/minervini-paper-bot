@@ -176,17 +176,14 @@ class MinerviniScreener:
         rs_passed = []
         stage2_passed = []
         tech_candidates = []
+        rs_rejected_count = 0
 
         for ticker, df in processed_dfs.items():
             rs_pct = round(float(rs_percentiles[ticker]), 2)
             if rs_percentiles[ticker] < self.cfg.min_rs_percentile:
-                audit_rows.append({
-                    "ticker": ticker, "stage": "SCREEN_RS",
-                    "event": "CANDIDATE_FILTERED", "outcome": "BLOCKED",
-                    "reason_code": "RS_PERCENTILE_BELOW_THRESHOLD",
-                    "reason_detail": f"rs_percentile={rs_pct}; minimum={self.cfg.min_rs_percentile}",
-                    "rs_percentile": rs_pct,
-                })
+                # Aggregate broad-market RS rejects below to avoid a
+                # per-symbol fsync storm on a large universe.
+                rs_rejected_count += 1
                 continue
             rs_passed.append(ticker)
             audit_rows.append({
@@ -304,5 +301,20 @@ class MinerviniScreener:
                 "pivot_price": signal.pivot_price,
                 "suggested_stop": signal.suggested_stop,
             })
+        audit_rows.insert(0, {
+            "ticker": "",
+            "stage": "SCREEN_RS_SUMMARY",
+            "event": "SCREEN_STAGE_SUMMARY",
+            "outcome": "INFO",
+            "reason_code": "RS_PERCENTILE_FILTER_SUMMARY",
+            "reason_detail": (
+                f"evaluated={len(processed_dfs)}; passed={len(rs_passed)}; "
+                f"rejected={rs_rejected_count}; minimum={self.cfg.min_rs_percentile}"
+            ),
+            "evaluated_count": len(processed_dfs),
+            "passed_count": len(rs_passed),
+            "rejected_count": rs_rejected_count,
+            "minimum_rs_percentile": self.cfg.min_rs_percentile,
+        })
         self.last_scan_audit = audit_rows
         return signals
