@@ -124,6 +124,64 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.assertEqual([row["fill_id"] for row in rows], ["fill-1", "fill-2"])
         self.assertNotEqual(rows[0]["event_id"], rows[1]["event_id"])
 
+    def test_legacy_event_csv_is_migrated_without_losing_rows(self):
+        legacy_fields = [
+            field for field in FIELDS
+            if field not in {"decision_id", "client_order_id", "fill_id"}
+        ]
+        legacy_row = {field: "" for field in legacy_fields}
+        legacy_row.update({
+            "schema_version": "1.0",
+            "event_id": "legacy-event",
+            "event_time_kst": "2026-12-01T23:00:00+09:00",
+            "event_time_et": "2026-12-01T09:00:00-05:00",
+            "session_date_et": "2026-12-01",
+            "run_id": "legacy-run",
+            "stage": "ENTRY_EXECUTION",
+            "event": "ENTRY_ORDER_FILLED",
+            "outcome": "FILLED",
+            "ticker": "OLD",
+            "reason_code": "PAPER_BROKER_BUY_FILLED",
+            "filled_shares": "1.25",
+            "fill_price_usd": "40.0",
+        })
+        with self.path.open("w", newline="", encoding="utf-8-sig") as handle:
+            writer = csv.DictWriter(handle, fieldnames=legacy_fields)
+            writer.writeheader()
+            writer.writerow(legacy_row)
+
+        migrated_logger = DecisionAuditLogger(self.path, run_id="new-run")
+        with self.path.open("r", newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            self.assertEqual(reader.fieldnames, FIELDS)
+            rows = list(reader)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["event_id"], "legacy-event")
+        self.assertEqual(rows[0]["schema_version"], "1.0")
+        self.assertEqual(rows[0]["ticker"], "OLD")
+        self.assertEqual(rows[0]["decision_id"], "")
+        self.assertEqual(rows[0]["fill_id"], "")
+
+        self.assertTrue(migrated_logger.record(
+            stage="ENTRY_EXECUTION", event="ENTRY_ORDER_FILLED",
+            outcome="FILLED", ticker="NEW", decision_id="d1",
+            client_order_id="o1", fill_id="f1",
+        ))
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["schema_version"], "1.1")
+        self.assertEqual(rows[1]["fill_id"], "f1")
+
+    def test_unmigratable_event_csv_fails_open_without_corrupting_file(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        original = "legacy_bad_header\\nnot_a_supported_row\\n"
+        self.path.write_text(original, encoding="utf-8")
+        logger = DecisionAuditLogger(self.path)
+        self.assertFalse(logger.record(
+            stage="TEST", event="TEST_EVENT", outcome="INFO",
+        ))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
     def test_logging_failure_never_raises_into_strategy(self):
         blocked_path = Path(self.temp.name) / "path_is_a_file"
         blocked_path.write_text("not a directory", encoding="utf-8")
