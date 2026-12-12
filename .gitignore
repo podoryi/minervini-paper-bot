@@ -36,3 +36,5 @@ morning_brief.py
 paper_logs/*_cache.json
 paper_logs/daily_brief_latest.txt
 paper_logs/bot.lock
+
+paper_logs/process_health.json
