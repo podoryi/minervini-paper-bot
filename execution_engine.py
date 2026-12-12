@@ -1,4 +1,5 @@
 import os
+import math
 import uuid
 from v50_strategy_core import check_v51_sector_and_earnings_guard, check_v51_climax_partial_exit
 from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime, ensure_cash_from_sgov
