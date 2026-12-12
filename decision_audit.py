@@ -273,24 +273,139 @@ class DecisionAuditLogger:
             # The strategy must continue even if both audit outputs fail.
             return False
 
+    def record_batch(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        """Write a batch of low-priority audit events with one flush/fsync.
+
+        All accepted rows consume sequence numbers. A failed batch stays fail-open,
+        increments the drop counter for every row whose durability is uncertain,
+        and writes a best-effort health sidecar.
+        """
+        if not records:
+            return 0
+        seq_assigned_count = 0
+        accepted_keys: list[tuple[str, ...]] = []
+        rows: list[dict[str, Any]] = []
+        try:
+            timestamp = now or datetime.now(timezone.utc)
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                timestamp = timestamp.replace(tzinfo=ET)
+            timestamp_et = timestamp.astimezone(ET)
+            timestamp_kst = timestamp.astimezone(KST)
+            with self._lock:
+                if not self._schema_ready:
+                    self._ensure_schema()
+                    self._schema_ready = True
+                pending_keys: set[tuple[str, ...]] = set()
+                for record in records:
+                    stage = str(record.get("stage", "SCREEN"))
+                    event = str(record.get("event", "SCREEN_FILTER"))
+                    outcome = str(record.get("outcome", "INFO"))
+                    ticker = str(record.get("ticker", "") or "").strip().upper()
+                    reason_code = str(record.get("reason_code", "") or "")
+                    dedupe_key = record.get("dedupe_key")
+                    key = None
+                    if dedupe_key is not None:
+                        key = tuple(str(x) for x in (
+                            timestamp_et.date().isoformat(), self.current_scan_id,
+                            stage, ticker, *tuple(dedupe_key)
+                        ))
+                        if key in self._seen or key in pending_keys:
+                            continue
+                        pending_keys.add(key)
+
+                    self._seq_no += 1
+                    seq_assigned_count += 1
+                    row = {field: "" for field in FIELDS}
+                    row.update({
+                        "schema_version": "1.3",
+                        "event_id": uuid.uuid4().hex,
+                        "event_time_kst": timestamp_kst.isoformat(timespec="seconds"),
+                        "event_time_et": timestamp_et.isoformat(timespec="seconds"),
+                        "event_time_utc": timestamp_et.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                        "session_date_et": timestamp_et.date().isoformat(),
+                        "run_id": self.run_id,
+                        "scan_id": self.current_scan_id,
+                        "seq_no": self._seq_no,
+                        "dropped_since_last_ok": self._dropped_since_last_ok,
+                        "dropped_total": self._dropped_total,
+                        "stage": stage,
+                        "event": event,
+                        "outcome": outcome,
+                        "reason_code": reason_code,
+                        "reason_detail": str(record.get("reason_detail", "") or "")[:800],
+                        "ticker": ticker,
+                    })
+                    reserved = {
+                        "stage", "event", "outcome", "ticker", "reason_code",
+                        "reason_detail", "dedupe_key",
+                    }
+                    context = {k: v for k, v in record.items() if k not in reserved}
+                    for name, value in context.items():
+                        if name in row and name not in {
+                            "schema_version", "event_id", "event_time_kst",
+                            "event_time_et", "event_time_utc", "session_date_et",
+                            "run_id", "scan_id", "seq_no",
+                            "dropped_since_last_ok", "dropped_total",
+                        }:
+                            row[name] = _scalar(value)
+                    extra = {name: _scalar(value) for name, value in context.items() if name not in row}
+                    if extra:
+                        row["extra_json"] = json.dumps(extra, ensure_ascii=False, sort_keys=True)
+                    rows.append(row)
+                    if key is not None:
+                        accepted_keys.append(key)
+
+                if not rows:
+                    return 0
+
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                exists = self.path.exists() and self.path.stat().st_size > 0
+                with self.path.open("a", newline="", encoding="utf-8-sig") as handle:
+                    writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
+                    if not exists:
+                        writer.writeheader()
+                    writer.writerows(rows)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+
+                self._seen.update(accepted_keys)
+                had_drops = self._dropped_since_last_ok > 0
+                self._last_successful_seq_no = self._seq_no
+                self._dropped_since_last_ok = 0
+                if had_drops:
+                    self._write_health_snapshot("RECOVERED_WITH_DROPS")
+                return len(rows)
+        except Exception as exc:
+            if seq_assigned_count:
+                with self._lock:
+                    self._dropped_since_last_ok += seq_assigned_count
+                    self._dropped_total += seq_assigned_count
+                    self._last_error = f"{type(exc).__name__}: {str(exc)[:400]}"
+                    self._last_error_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    self._write_health_snapshot("DEGRADED")
+            return 0
+
     def record_scan_rows(self, rows: list[dict[str, Any]], *,
                          regime: str, now: datetime | None = None) -> int:
-        written = 0
+        batch = []
         for row in rows:
             payload = dict(row)
-            ticker = str(payload.pop("ticker", "") or "")
-            stage = str(payload.pop("stage", "SCREEN"))
-            event = str(payload.pop("event", "SCREEN_FILTER"))
-            outcome = str(payload.pop("outcome", "INFO"))
-            reason_code = str(payload.pop("reason_code", "") or "")
-            reason_detail = str(payload.pop("reason_detail", "") or "")
+            payload["ticker"] = str(payload.pop("ticker", "") or "")
+            payload["stage"] = str(payload.pop("stage", "SCREEN"))
+            payload["event"] = str(payload.pop("event", "SCREEN_FILTER"))
+            payload["outcome"] = str(payload.pop("outcome", "INFO"))
+            payload["reason_code"] = str(payload.pop("reason_code", "") or "")
+            payload["reason_detail"] = str(payload.pop("reason_detail", "") or "")
             payload.pop("reason", None)
-            if self.record(
-                stage=stage, event=event, outcome=outcome, ticker=ticker,
-                reason_code=reason_code, reason_detail=reason_detail,
-                market_regime=regime, now=now,
-                dedupe_key=(event, reason_code),
-                **payload,
-            ):
-                written += 1
-        return written
+            payload["market_regime"] = regime
+            payload["dedupe_key"] = (
+                payload["event"], payload["reason_code"]
+            )
+            batch.append(payload)
+        return self.record_batch(batch, now=now)
+
