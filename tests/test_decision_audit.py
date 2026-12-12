@@ -43,7 +43,8 @@ class DecisionAuditLoggerTests(unittest.TestCase):
             rows = list(reader)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "ABC")
-        self.assertEqual(rows[0]["schema_version"], "1.1")
+        self.assertEqual(rows[0]["schema_version"], "1.2")
+        self.assertEqual(rows[0]["event_time_utc"], "2026-12-12T14:30:00+00:00")
         self.assertEqual(rows[0]["market_regime"], "")
         self.assertEqual(rows[0]["current_price"], "20.5")
         self.assertEqual(rows[0]["run_id"], "test-run")
@@ -107,6 +108,17 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         row = self.rows()[0]
         self.assertIn("-05:00", row["event_time_et"])
 
+    def test_active_scan_id_is_attached_to_events(self):
+        self.logger.set_scan_id("scan-abc")
+        self.assertTrue(self.logger.record(
+            stage="SCREEN_CONTEXT", event="SCREENING_RUN_STARTED",
+            outcome="STARTED",
+            now=datetime(2026, 12, 12, 9, 30, tzinfo=ZoneInfo("America/New_York")),
+        ))
+        row = self.rows()[0]
+        self.assertEqual(row["scan_id"], "scan-abc")
+        self.assertEqual(row["event_time_utc"], "2026-12-12T14:30:00+00:00")
+
     def test_repeated_same_day_fill_events_are_not_deduplicated_without_explicit_key(self):
         now = datetime(2026, 12, 12, 10, 30, tzinfo=ZoneInfo("America/New_York"))
         common = {
@@ -128,7 +140,9 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         legacy_fields = [
             field for field in FIELDS
-            if field not in {"decision_id", "client_order_id", "fill_id"}
+            if field not in {
+                "decision_id", "client_order_id", "fill_id", "event_time_utc", "scan_id"
+            }
         ]
         legacy_row = {field: "" for field in legacy_fields}
         legacy_row.update({
@@ -170,7 +184,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         ))
         rows = self.rows()
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[1]["schema_version"], "1.1")
+        self.assertEqual(rows[1]["schema_version"], "1.2")
         self.assertEqual(rows[1]["fill_id"], "f1")
 
     def test_unmigratable_event_csv_fails_open_without_corrupting_file(self):
