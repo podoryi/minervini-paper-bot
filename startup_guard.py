@@ -57,6 +57,14 @@ def _timestamp(value: Any, label: str) -> datetime:
         raise StartupStateError(f"{label} is not a valid ISO timestamp.") from exc
 
 
+def _rounding_half_unit(value: Any, minimum_decimals: int = 2) -> float:
+    """Half a unit at the precision retained in a CSV numeric field."""
+    rendered = str(value).strip()
+    decimals = len(rendered.partition(".")[2]) if "." in rendered else 0
+    places = max(minimum_decimals, decimals)
+    return 0.5 * (10.0 ** -places)
+
+
 def verify_startup_state(
     trades_path: str | os.PathLike[str] = "paper_logs/paper_trades.csv",
     state_path: str | os.PathLike[str] = "paper_logs/paper_state.json",
@@ -102,8 +110,8 @@ def verify_startup_state(
     initial_cash = _number(state["initial_cash"], "state.initial_cash")
     state_cash = _number(state["cash"], "state.cash")
     state_holdings = state["holdings"]
-    if initial_cash < 0 or not isinstance(state_holdings, dict):
-        raise StartupStateError("Initial cash or holdings structure is invalid.")
+    if initial_cash < 0 or state_cash < -0.03 or not isinstance(state_holdings, dict):
+        raise StartupStateError("Initial cash, current cash or holdings structure is invalid.")
 
     try:
         with trades_file.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -143,13 +151,28 @@ def verify_startup_state(
         if action not in {"BUY", "SELL"} or not ticker:
             raise StartupStateError(f"Trade row {line_no} has an invalid action or ticker.")
         quantity = _number(row.get("shares"), f"trade row {line_no}.shares")
-        amount = _number(row.get("amount_usd"), f"trade row {line_no}.amount_usd")
+        amount_raw = row.get("amount_usd")
+        price_raw = row.get("fill_price_usd")
+        amount = _number(amount_raw, f"trade row {line_no}.amount_usd")
         cash_after = _number(row.get("cash_after_usd"), f"trade row {line_no}.cash_after_usd")
-        price = _number(row.get("fill_price_usd"), f"trade row {line_no}.fill_price_usd")
+        price = _number(price_raw, f"trade row {line_no}.fill_price_usd")
         if quantity <= 0 or amount <= 0 or price <= 0:
             raise StartupStateError(f"Trade row {line_no} has a non-positive quantity, amount or price.")
 
+        notional_tolerance = max(
+            0.03,
+            quantity * _rounding_half_unit(price_raw) + _rounding_half_unit(amount_raw),
+        )
+        if abs(amount - quantity * price) > notional_tolerance:
+            raise StartupStateError(
+                f"Trade row {line_no} amount does not reconcile to shares x fill price "
+                f"within recorded CSV precision (amount={amount:.2f}, "
+                f"shares_x_price={quantity * price:.2f}, tolerance={notional_tolerance:.4f})."
+            )
+
         expected_cash = cash - amount if action == "BUY" else cash + amount
+        if expected_cash < -0.03 or cash_after < -0.03:
+            raise StartupStateError(f"Trade row {line_no} produces negative account cash.")
         if abs(expected_cash - cash_after) > 0.03:
             raise StartupStateError(
                 f"Trade row {line_no} cash sequence is inconsistent "
