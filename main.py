@@ -1,5 +1,6 @@
 from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear, should_defer_sgov_parking, get_v51_effective_slot_pct
 from decision_audit import DecisionAuditLogger
+import uuid
 
 def _load_local_dotenv() -> None:
     import os as _os
@@ -414,6 +415,21 @@ def run_daily_screening(
     us_now = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
     print(f"\n[KST {kr_now} | ET {us_now}] 미국장 4대 원칙 + 정량대용지표 주도주 스크리닝 시작...")
 
+    audit = getattr(engine, "audit_logger", None)
+    if audit is None:
+        audit = DecisionAuditLogger()
+        engine.audit_logger = audit
+    scan_id = uuid.uuid4().hex
+    audit.set_scan_id(scan_id)
+    scan_started_at = datetime.now(US_TZ)
+    audit.record(
+        stage="SCREEN_CONTEXT", event="SCREENING_RUN_STARTED", outcome="STARTED",
+        reason_code="DAILY_SCREENING_STARTED",
+        reason_detail="Universe data loading and screening cycle started.",
+        market_regime=getattr(screener.cfg, "market_regime", ""),
+        now=scan_started_at,
+    )
+
     _pinned_tkrs = _load_core_leader_tickers()
     _all_tickers = list(dict.fromkeys(list(tickers) + _pinned_tkrs))
     _force_keep = list(dict.fromkeys(list(engine.positions.keys()) + _pinned_tkrs))
@@ -446,26 +462,7 @@ def run_daily_screening(
     )
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
-    audit = getattr(engine, "audit_logger", None)
-    if audit is None:
-        audit = DecisionAuditLogger()
-        engine.audit_logger = audit
     audit_now = datetime.now(US_TZ)
-    audit.record(
-        stage="SCREEN_CONTEXT", event="SCREENING_RUN_COMPLETED", outcome="INFO",
-        reason_code="DAILY_SCREENING_CONTEXT",
-        market_regime=screener.cfg.market_regime,
-        current_price=spy_close, open_positions_count=len(engine.positions),
-        max_positions_setting=screener.cfg.max_positions,
-        initial_position_pct=screener.cfg.initial_position_pct,
-        reason_detail=(
-            f"SPY close={spy_close:.4f}; SMA20={spy_sma20:.4f}; "
-            f"SMA50={spy_sma50:.4f}; SMA200={spy_sma200:.4f}; "
-            f"V50 regime={v50_reg}; universe_rows={len(universe_data)}"
-        ),
-        now=audit_now,
-        dedupe_key=("DAILY_SCREENING_CONTEXT",),
-    )
     audit.record_scan_rows(
         getattr(screener, "last_scan_audit", []),
         regime=screener.cfg.market_regime,
@@ -551,6 +548,24 @@ def run_daily_screening(
             _json.dump({"regime": screener.cfg.market_regime, "updated_at": _dt.now().isoformat()}, _rf, ensure_ascii=False, indent=2)
     except Exception as _e:
         print(f"[WARN] active_watchlist / market_regime 저장 실패: {_e}")
+
+    audit_completed_at = datetime.now(US_TZ)
+    audit.record(
+        stage="SCREEN_CONTEXT", event="SCREENING_RUN_COMPLETED", outcome="COMPLETE",
+        reason_code="DAILY_SCREENING_CONTEXT",
+        reason_detail=(
+            f"SPY close={spy_close:.4f}; SMA20={spy_sma20:.4f}; "
+            f"SMA50={spy_sma50:.4f}; SMA200={spy_sma200:.4f}; "
+            f"V50 regime={v50_reg}; universe_rows={len(universe_data)}; "
+            f"signals={len(signals)}; elapsed_seconds={time.time() - t0:.2f}"
+        ),
+        market_regime=screener.cfg.market_regime,
+        current_price=spy_close, open_positions_count=len(engine.positions),
+        max_positions_setting=screener.cfg.max_positions,
+        initial_position_pct=screener.cfg.initial_position_pct,
+        now=audit_completed_at,
+        scan_started_at_utc=scan_started_at.astimezone(ZoneInfo("UTC")).isoformat(timespec="seconds"),
+    )
 
     print(f"\n스크리닝 완료 ({time.time() - t0:.1f}초 소요) | 최종 주도주 돌파 감시 목록: {len(signals)}개")
     print("=" * 78)
