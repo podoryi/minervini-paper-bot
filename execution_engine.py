@@ -211,6 +211,54 @@ class ExecutionEngine:
         filtered.sort(key=self._signal_composite_score, reverse=True)
         self.watchlist = {s.ticker: s for s in filtered}
 
+    def _audit_sell_market(self, ticker: str, shares: float, reason: str = "",
+                           price: float | None = None, now: datetime | None = None):
+        """Call the existing paper broker unchanged and append an execution audit event."""
+        before_shares = None
+        try:
+            before_shares = float(
+                getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
+            )
+        except Exception:
+            pass
+
+        result = self.broker.sell_market(
+            ticker, shares, reason=reason, price=price
+        )
+
+        after_shares = None
+        actual_sold = None
+        try:
+            after_shares = float(
+                getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
+            )
+            if before_shares is not None:
+                actual_sold = max(0.0, before_shares - after_shares)
+        except Exception:
+            pass
+
+        self.audit_logger.record(
+            stage="EXIT_EXECUTION",
+            event="EXIT_ORDER_FILLED" if result and result > 0 else "EXIT_ORDER_NOT_FILLED",
+            outcome="FILLED" if result and result > 0 else "NOT_FILLED",
+            ticker=ticker,
+            reason_code=str(reason or "EXIT_ORDER"),
+            reason_detail=(
+                f"requested_shares={shares}; actual_sold_shares={actual_sold}; "
+                f"broker_fill_price={result}; remaining_broker_shares={after_shares}"
+            ),
+            now=now,
+            market_regime=getattr(self.cfg, "market_regime", ""),
+            current_price=price,
+            cash_usd=getattr(self.broker, "cash", None),
+            open_positions_count=len(self.positions),
+            strategy_source="execution_engine",
+            target_shares=shares,
+            filled_shares=actual_sold,
+            fill_price_usd=result if result and result > 0 else None,
+        )
+        return result
+
     def _build_exit_reason(self, pos: Position, cause: str) -> str:
         tags = []
         if pos.partial_sold:
@@ -436,7 +484,7 @@ class ExecutionEngine:
             if current_price <= pos.stop_price:
                 cause = "본절잠금" if pos.be_armed else "손절"
                 reason = self._build_exit_reason(pos, cause)
-                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
                 if current_price <= pos.avg_price:
                     self.risk_mgr.record_stop_out(ticker, now)
                 del self.positions[ticker]
@@ -474,7 +522,7 @@ class ExecutionEngine:
             # [V5.0_RAW] 장중 SPY 20MA 이탈(BEAR) 동기화: 비레거시 1R 미달 포지션 즉시 SGOV 대피
             eff_regime_tick = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'), is_exit_check=True)
             if eff_regime_tick == 'BEAR' and not getattr(pos, 'is_legacy_v41', False) and not pos.be_armed:
-                self.broker.sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC')
+                self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
                 return
 
             # 3) [V5.3_G] +10.0% 도달 시 조기 매도 없이 본절(+0.3%) 잠금 + TIER_1 전용 +50% 피라미딩
@@ -493,7 +541,7 @@ class ExecutionEngine:
             )
             if _c_hit:
                 _c_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
-                if _c_qty > 0 and self.broker.sell_market(ticker, _c_qty, reason=_c_msg) > 0:
+                if _c_qty > 0 and self._audit_sell_market(ticker, _c_qty, reason=_c_msg, now=now) > 0:
                     pos.shares = round(pos.shares - _c_qty, 4)
                     pos.partial_sold = True
                     pos.stop_price = max(pos.stop_price, round(pos.avg_price * 1.003, 4))
@@ -803,6 +851,6 @@ class ExecutionEngine:
                 del self.positions[ticker]
                 return
             if _is_spy_below_50ma_v53(default_bear=False) and sma20 > 0 and c_px < sma20:
-                self.broker.sell_market(ticker, pos.shares, reason='SPY_BELOW_50MA_BE_20MA_EXIT')
+                self._audit_sell_market(ticker, pos.shares, reason='SPY_BELOW_50MA_BE_20MA_EXIT', now=now)
                 del self.positions[ticker]
                 return
