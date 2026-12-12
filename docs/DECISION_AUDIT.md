@@ -37,6 +37,35 @@ market data logs to GitHub.
 | Exit execution | Stop, bear evacuation, trend, climax, or other exit reason; requested quantity versus actual holdings change |
 | Configuration audit | Non-integer `cfg.max_positions` when it is compared to an integer position count |
 
+## Order and fill identity
+
+New execution events use a three-level identifier chain:
+
+- `decision_id`: one strategy decision to enter, add, or exit.
+- `client_order_id`: the paper order created for that decision.
+- `fill_id`: the individual paper fill row.
+
+The same identifiers are written to the execution event and to the
+`paper_trades.csv` row. Audit event schema version is `1.1`. Realized
+entry fills are not deduplicated by ticker/reason; each accepted fill receives
+its own event and `fill_id`, so same-day stop-and-re-entry activity remains
+observable.
+
+On first startup with an existing legacy `paper_trades.csv`, the broker
+atomically extends its header with the three ID columns. Historical rows are
+preserved and receive blank IDs; new rows are appended by column name so
+existing extra columns are not shifted. If the old file cannot be read or
+atomically replaced, initialization fails rather than writing misaligned rows.
+
+The current `MockUSBroker` emits one trade row for each successful
+`buy_market` or `sell_market` call. The ID hierarchy and CLV roll-up support
+multiple `fill_id` rows under one `client_order_id`, but the current mock
+broker does not simulate partial fills itself.
+
+Older schema `1.0` rows without IDs may use the legacy composite matcher in
+CLV. New schema `1.1` fill events require all three IDs; they are never
+silently downgraded to composite matching.
+
 ## Important configuration observation
 
 `TradingConfig.max_positions` currently returns 0.14 in BULL, 0.11 in CAUTION,
