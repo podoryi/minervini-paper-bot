@@ -142,6 +142,7 @@ def run_scan() -> None:
         f"### WEINSTEIN_W 클라우드 매매 리포트 ({now_kst} · {session_tag})",
         f"- **시장 레짐:** `{'BULL (강세장 · 돌파 매수 활성)' if is_bull else 'BEAR (하락장 · 100% SGOV 현금 파킹)'}`",
         f"- **SPY 기준선:** 현재가 `${spy_px:.2f}` / `150MA` `${spy_150:.2f}` (괴리 `{(spy_px/spy_150 - 1)*100:+.2f}%`)",
+        f"- **?? ?? ???:** `{regime_gate}`",
         ""
     ]
 
