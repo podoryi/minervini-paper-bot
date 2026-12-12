@@ -1,4 +1,5 @@
 import os
+import uuid
 from v50_strategy_core import check_v51_sector_and_earnings_guard, check_v51_climax_partial_exit
 from v50_strategy_core import V50_CFG, evaluate_v50_exit_action, resolve_effective_v50_regime, ensure_cash_from_sgov
 from dataclasses import dataclass
@@ -222,8 +223,13 @@ class ExecutionEngine:
         except Exception:
             pass
 
+        decision_id = uuid.uuid4().hex
+        client_order_id = uuid.uuid4().hex
+        fill_id = uuid.uuid4().hex
         result = self.broker.buy_market(
-            ticker, shares, reason=reason, price=price
+            ticker, shares, reason=reason, price=price,
+            decision_id=decision_id, client_order_id=client_order_id,
+            fill_id=fill_id,
         )
 
         after_shares = None
@@ -256,6 +262,9 @@ class ExecutionEngine:
             target_shares=shares,
             filled_shares=actual_bought,
             fill_price_usd=result if result and result > 0 else None,
+            decision_id=decision_id,
+            client_order_id=client_order_id,
+            fill_id=fill_id if result and result > 0 else "",
         )
         return result
 
@@ -270,8 +279,13 @@ class ExecutionEngine:
         except Exception:
             pass
 
+        decision_id = uuid.uuid4().hex
+        client_order_id = uuid.uuid4().hex
+        fill_id = uuid.uuid4().hex
         result = self.broker.sell_market(
-            ticker, shares, reason=reason, price=price
+            ticker, shares, reason=reason, price=price,
+            decision_id=decision_id, client_order_id=client_order_id,
+            fill_id=fill_id,
         )
 
         after_shares = None
@@ -304,6 +318,9 @@ class ExecutionEngine:
             target_shares=shares,
             filled_shares=actual_sold,
             fill_price_usd=result if result and result > 0 else None,
+            decision_id=decision_id,
+            client_order_id=client_order_id,
+            fill_id=fill_id if result and result > 0 else "",
         )
         return result
 
@@ -815,8 +832,13 @@ class ExecutionEngine:
             except Exception:
                 old_broker_shares = 0.0
 
+            decision_id = uuid.uuid4().hex
+            client_order_id = uuid.uuid4().hex
+            fill_id = uuid.uuid4().hex
             fill_price = self.broker.buy_market(
-                ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}"
+                ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}",
+                decision_id=decision_id, client_order_id=client_order_id,
+                fill_id=fill_id,
             )
             if not (fill_price > 0):
                 self.audit_logger.record(
@@ -825,6 +847,7 @@ class ExecutionEngine:
                     reason_code="BROKER_RETURNED_NO_FILL",
                     reason_detail=f"requested_shares={trial_qty}; fill_price={fill_price}",
                     now=now, dedupe_key=("BROKER_RETURNED_NO_FILL",),
+                    decision_id=decision_id, client_order_id=client_order_id,
                     **audit_context,
                 )
                 return None
@@ -845,9 +868,12 @@ class ExecutionEngine:
                     f"requested_shares={trial_qty}; actual_broker_shares={actual_broker_shares}; "
                     f"fill_price={fill_price}"
                 ),
-                now=now, dedupe_key=("PAPER_BROKER_BUY_FILLED",),
+                now=now,
                 filled_shares=actual_broker_shares,
                 fill_price_usd=fill_price,
+                decision_id=decision_id,
+                client_order_id=client_order_id,
+                fill_id=fill_id,
                 **audit_context,
             )
             if actual_broker_shares is not None and abs(actual_broker_shares - trial_qty) > 0.0001:
