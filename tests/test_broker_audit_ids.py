@@ -31,12 +31,12 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         buy_price = broker.buy_market(
             "ABC", 2.0, reason="PIVOT_TRIAL_VCP",
             decision_id="decision-buy", client_order_id="order-buy",
-            fill_id="fill-buy",
+            fill_id="fill-buy", scan_id="scan-buy",
         )
         sell_price = broker.sell_market(
             "ABC", 1.0, reason="STOP_LOSS",
             decision_id="decision-sell", client_order_id="order-sell",
-            fill_id="fill-sell",
+            fill_id="fill-sell", scan_id="scan-sell",
         )
 
         headers, rows = self.read_trades()
@@ -47,12 +47,12 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         self.assertEqual(sell_price, 10.0)
         self.assertEqual(len(rows), 2)
         self.assertEqual(
-            (rows[0]["decision_id"], rows[0]["client_order_id"], rows[0]["fill_id"]),
-            ("decision-buy", "order-buy", "fill-buy"),
+            (rows[0]["decision_id"], rows[0]["client_order_id"], rows[0]["fill_id"], rows[0]["scan_id"]),
+            ("decision-buy", "order-buy", "fill-buy", "scan-buy"),
         )
         self.assertEqual(
-            (rows[1]["decision_id"], rows[1]["client_order_id"], rows[1]["fill_id"]),
-            ("decision-sell", "order-sell", "fill-sell"),
+            (rows[1]["decision_id"], rows[1]["client_order_id"], rows[1]["fill_id"], rows[1]["scan_id"]),
+            ("decision-sell", "order-sell", "fill-sell", "scan-sell"),
         )
 
     def test_legacy_csv_is_migrated_without_losing_old_rows(self):
@@ -75,6 +75,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         headers, rows = self.read_trades()
         self.assertEqual(headers[:len(legacy_headers)], legacy_headers)
         self.assertTrue({"decision_id", "client_order_id", "fill_id"}.issubset(headers))
+        self.assertIn("scan_id", headers)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "OLD")
         self.assertEqual(rows[0]["shares"], "1.25")
@@ -86,12 +87,14 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         broker.buy_market(
             "NEW", 2.0, reason="PIVOT_TRIAL_NEW",
             decision_id="d-new", client_order_id="o-new", fill_id="f-new",
+            scan_id="scan-new",
         )
         headers_after, rows_after = self.read_trades()
         self.assertEqual(headers_after, headers)
         self.assertEqual(len(rows_after), 2)
         self.assertEqual(rows_after[0]["ticker"], "OLD")
         self.assertEqual(rows_after[1]["fill_id"], "f-new")
+        self.assertEqual(rows_after[1]["scan_id"], "scan-new")
         self.assertEqual(rows_after[1]["legacy_tag"], "")
         self.assertFalse(list(Path("paper_logs").glob(".paper_trades_audit_*.tmp")))
 
