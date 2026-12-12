@@ -19,9 +19,10 @@ The logger appends to:
 paper_logs/decision_audit.csv
 ```
 
-The existing `.gitignore` rule `paper_logs/*.csv` keeps the generated account
-and decision history local. Do not force-add raw decision, fill, account, or
-market data logs to GitHub.
+The `.gitignore` rules `paper_logs/*.csv` and
+`paper_logs/audit_health.json` keep the generated account, decision history,
+and audit-health sidecar local. Do not force-add raw decision, fill, account,
+health, or market data logs to GitHub.
 
 ## Recorded decision stages
 
