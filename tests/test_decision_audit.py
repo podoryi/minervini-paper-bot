@@ -106,6 +106,23 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         row = self.rows()[0]
         self.assertIn("-05:00", row["event_time_et"])
 
+    def test_repeated_same_day_fill_events_are_not_deduplicated_without_explicit_key(self):
+        now = datetime(2026, 12, 12, 10, 30, tzinfo=ZoneInfo("America/New_York"))
+        common = {
+            "stage": "ENTRY_EXECUTION",
+            "event": "ENTRY_ORDER_FILLED",
+            "outcome": "FILLED",
+            "ticker": "ABC",
+            "reason_code": "PAPER_BROKER_BUY_FILLED",
+            "now": now,
+        }
+        self.assertTrue(self.logger.record(**common, fill_id="fill-1"))
+        self.assertTrue(self.logger.record(**common, fill_id="fill-2"))
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["fill_id"] for row in rows], ["fill-1", "fill-2"])
+        self.assertNotEqual(rows[0]["event_id"], rows[1]["event_id"])
+
     def test_logging_failure_never_raises_into_strategy(self):
         blocked_path = Path(self.temp.name) / "path_is_a_file"
         blocked_path.write_text("not a directory", encoding="utf-8")
