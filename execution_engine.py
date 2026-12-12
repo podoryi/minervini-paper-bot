@@ -290,7 +290,7 @@ class ExecutionEngine:
         result = self.broker.sell_market(
             ticker, shares, reason=reason, price=price,
             decision_id=decision_id, client_order_id=client_order_id,
-            fill_id=fill_id, scan_id=scan_id,
+            fill_id=fill_id, run_id=run_id, scan_id=scan_id,
         )
 
         after_shares = None
