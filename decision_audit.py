@@ -297,9 +297,6 @@ class DecisionAuditLogger:
             timestamp_et = timestamp.astimezone(ET)
             timestamp_kst = timestamp.astimezone(KST)
             with self._lock:
-                if not self._schema_ready:
-                    self._ensure_schema()
-                    self._schema_ready = True
                 pending_keys: set[tuple[str, ...]] = set()
                 for record in records:
                     stage = str(record.get("stage", "SCREEN"))
@@ -362,6 +359,11 @@ class DecisionAuditLogger:
 
                 if not rows:
                     return 0
+                # Consume sequence numbers before schema migration as well:
+                # a failed legacy-header rewrite is itself an auditable drop.
+                if not self._schema_ready:
+                    self._ensure_schema()
+                    self._schema_ready = True
 
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 exists = self.path.exists() and self.path.stat().st_size > 0
