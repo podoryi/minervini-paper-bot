@@ -57,6 +57,12 @@ preserved and receive blank IDs; new rows are appended by column name so
 existing extra columns are not shifted. If the old file cannot be read or
 atomically replaced, initialization fails rather than writing misaligned rows.
 
+The `decision_audit.csv` event logger also atomically migrates legacy headers
+to schema `1.1`, preserving historical schema-`1.0` rows with blank ID values.
+If that migration cannot be completed, the logger fails open without appending
+misaligned rows or interrupting the trading strategy. The CLV report distinguishes
+these historical rows and retains composite matching only for legacy records.
+
 The current `MockUSBroker` emits one trade row for each successful
 `buy_market` or `sell_market` call. The ID hierarchy and CLV roll-up support
 multiple `fill_id` rows under one `client_order_id`, but the current mock
