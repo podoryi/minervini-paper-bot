@@ -2,6 +2,7 @@ import csv
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -102,6 +103,56 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual([row["scan_id"] for row in rows], ["scan-a", "scan-b"])
         self.assertEqual([row["seq_no"] for row in rows], ["1", "2"])
+
+    def test_scan_rows_batch_uses_one_fsync_and_sequential_ids(self):
+        self.logger.set_scan_id("scan-batch")
+        rows = [
+            {
+                "ticker": "AAA", "stage": "SCREEN_RS", "event": "CANDIDATE_PASSED",
+                "outcome": "PASS", "reason_code": "RS_PERCENTILE_PASSED",
+                "rs_percentile": 98.0,
+            },
+            {
+                "ticker": "BBB", "stage": "SCREEN_STAGE2", "event": "CANDIDATE_FILTERED",
+                "outcome": "BLOCKED", "reason_code": "STAGE2_TEMPLATE_FAILED",
+            },
+            {
+                "ticker": "CCC", "stage": "SCREEN_TECHNICAL", "event": "CANDIDATE_FILTERED",
+                "outcome": "BLOCKED", "reason_code": "NO_TECHNICAL_PATTERN",
+            },
+        ]
+        now = datetime(2026, 12, 12, 10, 0, tzinfo=ZoneInfo("America/New_York"))
+        with patch("decision_audit.os.fsync") as fsync:
+            written = self.logger.record_scan_rows(rows, regime="BULL", now=now)
+        self.assertEqual(written, 3)
+        fsync.assert_called_once()
+        saved = self.rows()
+        self.assertEqual([row["seq_no"] for row in saved], ["1", "2", "3"])
+        self.assertEqual({row["scan_id"] for row in saved}, {"scan-batch"})
+        self.assertEqual({row["market_regime"] for row in saved}, {"BULL"})
+
+    def test_failed_scan_batch_counts_every_uncertain_row(self):
+        blocked_path = Path(self.temp.name) / "scan_locked.csv"
+        blocked_path.mkdir()
+        self.logger.path = blocked_path
+        rows = [
+            {"ticker": "AAA", "stage": "SCREEN", "event": "CANDIDATE_PASSED",
+             "outcome": "PASS", "reason_code": "PASS"},
+            {"ticker": "BBB", "stage": "SCREEN", "event": "CANDIDATE_FILTERED",
+             "outcome": "BLOCKED", "reason_code": "FILTERED"},
+        ]
+        self.assertEqual(self.logger.record_scan_rows(rows, regime="BULL"), 0)
+        self.assertEqual(self.logger._seq_no, 2)
+        self.assertEqual(self.logger._dropped_since_last_ok, 2)
+        self.logger.path = self.path
+        self.assertTrue(self.logger.record(
+            stage="ENTRY_EXECUTION", event="ENTRY_ORDER_NOT_FILLED",
+            outcome="NOT_FILLED", ticker="AAA",
+        ))
+        saved = self.rows()
+        self.assertEqual(saved[0]["seq_no"], "3")
+        self.assertEqual(saved[0]["dropped_since_last_ok"], "2")
+        self.assertEqual(saved[0]["dropped_total"], "2")
 
     def test_scan_rows_preserve_stage_outcome_and_extra_metrics(self):
         written = self.logger.record_scan_rows(
