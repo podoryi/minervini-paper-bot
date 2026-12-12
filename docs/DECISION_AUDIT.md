@@ -108,7 +108,7 @@ multiple `fill_id` rows under one `client_order_id`, but the current mock
 broker does not simulate partial fills itself.
 
 Historical schema `1.0` and `1.1` rows retain legacy compatibility in CLV.
-New schema `1.2` fill events require decision, order, fill, run, and scan IDs;
+New schema `1.2` and `1.3` fill events require decision, order, fill, run, and scan IDs;
 they are never silently downgraded to composite matching.
 
 ## Important configuration observation
@@ -122,6 +122,22 @@ value is positive and below one, and zero when the value is zero. The audit log
 records this semantic mismatch. **This branch does not correct it or change
 strategy behavior.** Review the intended slot-count and position-weight
 contracts separately before changing the live rule.
+
+## Sequence integrity and write tiers
+
+Schema `1.3` events carry a monotonic `seq_no` per `run_id`, plus
+`dropped_since_last_ok` and `dropped_total`. Every non-deduplicated record
+attempt consumes a sequence, including failed writes. The logger remains
+fail-open: audit failures do not stop strategy execution.
+
+On failure, the logger best-effort atomically updates
+`paper_logs/audit_health.json` with the last attempted/successful sequence,
+cumulative dropped count, last error and health state. A later successful write
+does not erase that history; CLV reports it as `AUDIT_LOG_GAP`.
+
+Screening pass/reject and filter events use one batch append with a single
+flush/fsync per scan batch. Execution and state-transition events (entry/add/
+exit fills and guards) retain immediate synchronous writes and fsync.
 
 ## Interpretation boundaries
 
