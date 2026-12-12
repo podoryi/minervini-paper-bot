@@ -60,7 +60,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         legacy_headers = [
             "kst_time", "et_time", "action", "ticker", "shares",
             "fill_price_usd", "amount_usd", "pnl_usd", "pnl_pct",
-            "cash_after_usd", "total_equity_usd", "reason",
+            "cash_after_usd", "total_equity_usd", "reason", "legacy_tag",
         ]
         with path.open("w", newline="", encoding="utf-8-sig") as handle:
             writer = csv.writer(handle)
@@ -68,7 +68,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
             writer.writerow([
                 "2026-12-01 10:00:00", "2026-12-01 20:00:00",
                 "BUY", "OLD", "1.25", "40.00", "50.00", "0", "0",
-                "950.00", "1000.00", "PIVOT_TRIAL_OLD",
+                "950.00", "1000.00", "PIVOT_TRIAL_OLD", "keep-me",
             ])
 
         broker = MockUSBroker(initial_cash=1000.0, slippage_pct=0.0)
@@ -78,6 +78,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "OLD")
         self.assertEqual(rows[0]["shares"], "1.25")
+        self.assertEqual(rows[0]["legacy_tag"], "keep-me")
         self.assertEqual(rows[0]["decision_id"], "")
         self.assertEqual(rows[0]["fill_id"], "")
 
@@ -91,6 +92,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         self.assertEqual(len(rows_after), 2)
         self.assertEqual(rows_after[0]["ticker"], "OLD")
         self.assertEqual(rows_after[1]["fill_id"], "f-new")
+        self.assertEqual(rows_after[1]["legacy_tag"], "")
         self.assertFalse(list(Path("paper_logs").glob(".paper_trades_audit_*.tmp")))
 
 
