@@ -129,6 +129,22 @@ class PaperPersistenceSafetyTests(unittest.TestCase):
         with self.assertRaises(StartupStateError):
             verify_startup_state()
 
+    def test_startup_gate_rejects_string_encoded_strategy_boolean(self):
+        self.broker.buy_market("ABC", 2.0, price=10.0)
+        state = self._state()
+        state["holdings"]["ABC"]["be_armed"] = "false"
+        Path("paper_logs/paper_state.json").write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaises(StartupStateError):
+            verify_startup_state()
+
+    def test_startup_gate_rejects_non_finite_mark_price(self):
+        self.broker.buy_market("ABC", 2.0, price=10.0)
+        state = self._state()
+        state["last_prices"] = {"ABC": float("nan")}
+        Path("paper_logs/paper_state.json").write_text(json.dumps(state), encoding="utf-8")
+        with self.assertRaises(StartupStateError):
+            verify_startup_state()
+
     def _run_child(self, code):
         root = str(Path(__file__).resolve().parents[1])
         env = os.environ.copy()
