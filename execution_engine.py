@@ -675,7 +675,7 @@ class ExecutionEngine:
             fill_price = self.broker.buy_market(
                 ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}"
             )
-            if fill_price <= 0:
+            if not (fill_price > 0):
                 self.audit_logger.record(
                     stage="ENTRY_EXECUTION", event="ENTRY_ORDER_NOT_FILLED",
                     outcome="BLOCKED", ticker=ticker,
