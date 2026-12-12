@@ -82,8 +82,7 @@ def load_watchlist_meta() -> list[dict]:
 
 def calc_spy_regime_streak(spy_df):
     c = spy_df["Close"].dropna()
-    m = c.rolling(150).mean().dropna()
-    regime_gate = calc_spy_regime_streak(spy_df)
+    m = c.rolling(150, min_periods=120).mean().dropna()
     common = c.index.intersection(m.index)
     if len(common) == 0:
         return "??? ??"
@@ -137,6 +136,7 @@ def run_scan() -> None:
     spy_px = float(spy["Close"].iloc[-1])
     spy_150 = float(spy["Close"].rolling(150, min_periods=120).mean().iloc[-1])
     is_bull = spy_px >= spy_150
+    regime_gate = calc_spy_regime_streak(spy)
 
     lines = [
         f"### WEINSTEIN_W 클라우드 매매 리포트 ({now_kst} · {session_tag})",
