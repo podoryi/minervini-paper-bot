@@ -55,6 +55,7 @@ from risk_manager import RiskManager
 from execution_engine import ExecutionEngine
 from broker_api import MockUSBroker, BrokerPersistenceError
 from startup_guard import acquire_instance_lock, verify_startup_state, StartupStateError
+from process_health import ProcessHealthMonitor
 
 CACHE_DIR = "data_cache"
 US_TZ = ZoneInfo("America/New_York")
@@ -434,9 +435,14 @@ def run_daily_screening(
     _pinned_tkrs = _load_core_leader_tickers()
     _all_tickers = list(dict.fromkeys(list(tickers) + _pinned_tkrs))
     _force_keep = list(dict.fromkeys(list(engine.positions.keys()) + _pinned_tkrs))
+    process_health = getattr(engine, "process_health", None)
+    if process_health:
+        process_health.heartbeat("SCREENING_DATA_LOADING", force=True)
     universe_data, index_df = load_us_market_data_fast(
         _all_tickers, screener.cfg, held_tickers=_force_keep
     )
+    if process_health:
+        process_health.heartbeat("SCREENING_DATA_LOADED", force=True)
 
     for t, df in universe_data.items():
         broker.update_price(t, float(df["Close"].iloc[-1]))
@@ -463,6 +469,8 @@ def run_daily_screening(
     )
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
+    if process_health:
+        process_health.heartbeat("SCREENING_FILTERS_COMPLETE", force=True)
     audit_now = datetime.now(US_TZ)
     audit.record_scan_rows(
         getattr(screener, "last_scan_audit", []),
@@ -639,6 +647,9 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
             sector_counts[sec] = sector_counts.get(sec, 0) + 1
 
     for ticker in active_tickers:
+        process_health = getattr(engine, "process_health", None)
+        if process_health:
+            process_health.heartbeat("INTRADAY_TICK")
         if ticker not in universe_data:
             audit = getattr(engine, "audit_logger", None)
             if audit and ticker in engine.watchlist:
@@ -775,6 +786,9 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
             raw = yf.download(tickers=pos_tickers, start=start_date, group_by="ticker", progress=False)
         if raw is not None and not raw.empty:
             for ticker in pos_tickers:
+                process_health = getattr(engine, "process_health", None)
+                if process_health:
+                    process_health.heartbeat("CLOSING_POSITION_CHECK")
                 try:
                     if len(pos_tickers) == 1:
                         df = raw.copy()
@@ -866,36 +880,51 @@ if __name__ == "__main__":
     broker.sync_engine_positions(engine)
     target_tickers, meta_map = get_full_us_universe()
 
-    cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+    process_health = ProcessHealthMonitor(run_id=engine.audit_logger.run_id)
+    engine.process_health = process_health
+    process_health.start()
 
-    last_screen_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
-    last_close_check_date = None
+    try:
+        cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+        process_health.heartbeat("INITIAL_SCREENING_COMPLETE", force=True)
 
-    print("\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
-    while True:
-        us_now = datetime.now(US_TZ)
-        today_str = us_now.strftime("%Y-%m-%d")
+        last_screen_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
+        last_close_check_date = None
 
-        if us_now.weekday() >= 5 or today_str in US_HOLIDAYS:
-            time.sleep(60)
-            continue
+        print("\\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
+        while True:
+            process_health.heartbeat("MAIN_LOOP")
+            us_now = datetime.now(US_TZ)
+            today_str = us_now.strftime("%Y-%m-%d")
 
-        is_early = today_str in EARLY_CLOSE_DATES
+            if us_now.weekday() >= 5 or today_str in US_HOLIDAYS:
+                process_health.heartbeat("MARKET_CLOSED_WAIT")
+                time.sleep(60)
+                continue
 
-        # 1. 미국 장전 08:30 ET 일일 스크리닝
-        if us_now.hour == 8 and us_now.minute >= 30 and last_screen_date != today_str:
-            cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
-            last_screen_date = today_str
+            is_early = today_str in EARLY_CLOSE_DATES
 
-        # 2. 미국 장 마감 10분 전 (조기폐장일 12:50 ET / 일반일 15:50 ET) 청산 체크 및 일별 계좌 스냅샷 기록
-        close_check_reached = (
-            (is_early and (us_now.hour > 12 or (us_now.hour == 12 and us_now.minute >= 50)))
-            or (not is_early and (us_now.hour > 15 or (us_now.hour == 15 and us_now.minute >= 50)))
-        )
-        if close_check_reached and last_close_check_date != today_str:
-            run_closing_check(engine, broker, cfg.market_regime)
-            last_close_check_date = today_str
+            # 1. 미국 장전 08:30 ET 일일 스크리닝
+            if us_now.hour == 8 and us_now.minute >= 30 and last_screen_date != today_str:
+                cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+                last_screen_date = today_str
 
-        # 3. 미국 정규장 실시간 틱 감시 (15초 주기)
-        run_intraday_monitor(engine, broker, cached_data)
-        time.sleep(15)
+            # 2. 미국 장 마감 10분 전 청산 체크 및 일별 계좌 스냅샷 기록
+            close_check_reached = (
+                (is_early and (us_now.hour > 12 or (us_now.hour == 12 and us_now.minute >= 50)))
+                or (not is_early and (us_now.hour > 15 or (us_now.hour == 15 and us_now.minute >= 50)))
+            )
+            if close_check_reached and last_close_check_date != today_str:
+                run_closing_check(engine, broker, cfg.market_regime)
+                last_close_check_date = today_str
+
+            # 3. 미국 정규장 실시간 틱 감시 (15초 주기)
+            run_intraday_monitor(engine, broker, cached_data)
+            process_health.heartbeat("MAIN_LOOP_COMPLETE")
+            time.sleep(15)
+    except KeyboardInterrupt:
+        process_health.stop("KEYBOARD_INTERRUPT")
+        raise
+    except BaseException as exc:
+        process_health.fail(exc)
+        raise
