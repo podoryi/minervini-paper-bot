@@ -85,7 +85,7 @@ def calc_spy_regime_streak(spy_df):
     m = c.rolling(150, min_periods=120).mean().dropna()
     common = c.index.intersection(m.index)
     if len(common) == 0:
-        return "??? ??"
+        return "데이터 부족"
     c_vals = c.loc[common].tolist()
     m_vals = m.loc[common].tolist()
     is_bull = c_vals[-1] >= m_vals[-1]
@@ -97,9 +97,9 @@ def calc_spy_regime_streak(spy_df):
             break
     if is_bull:
         if streak == 1:
-            return "BULL ?? 1?? ? 1??($450) ???? ?? ??"
-        return f"BULL ?? {streak}?? ? ? ??(?? 3?? ? $1,350) ??"
-    return f"BEAR ?? {streak}?? ? ?? ?? ?? ?? (100% SGOV)"
+            return "BULL 전환 1일차 — 1슬롯($450) 선발대만 진입 허용"
+        return f"BULL 안착 {streak}일차 — 전 슬롯(최대 3슬롯 · $1,350) 개방"
+    return f"BEAR 연속 {streak}일차 — 신규 매수 전면 차단 (100% SGOV)"
 
 def load_holdings() -> list[dict]:
     h_path = Path("paper_logs/toss_holdings.json")
@@ -142,7 +142,7 @@ def run_scan() -> None:
         f"### WEINSTEIN_W 클라우드 매매 리포트 ({now_kst} · {session_tag})",
         f"- **시장 레짐:** `{'BULL (강세장 · 돌파 매수 활성)' if is_bull else 'BEAR (하락장 · 100% SGOV 현금 파킹)'}`",
         f"- **SPY 기준선:** 현재가 `${spy_px:.2f}` / `150MA` `${spy_150:.2f}` (괴리 `{(spy_px/spy_150 - 1)*100:+.2f}%`)",
-        f"- **?? ?? ???:** `{regime_gate}`",
+        f"- **슬롯 배분 게이트:** `{regime_gate}`",
         ""
     ]
 
