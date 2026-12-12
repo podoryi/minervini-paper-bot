@@ -204,7 +204,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.assertTrue(self.logger.record(
             stage="TEST", event="FIRST", outcome="INFO",
         ))
-        bad_path = self.root / "locked_directory.csv"
+        bad_path = Path(self.temp.name) / "locked_directory.csv"
         bad_path.mkdir()
         self.logger.path = bad_path
         self.assertFalse(self.logger.record(
