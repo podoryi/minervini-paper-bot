@@ -717,7 +717,21 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
                 sec = getattr(sig_obj, "sector", "Unknown") if sig_obj else "Unknown"
                 if sec != "Unknown":
                     sector_counts[sec] = sector_counts.get(sec, 0) + 1
-        except Exception:
+        except Exception as _e:
+            audit = getattr(engine, "audit_logger", None)
+            if audit and ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_EVALUATION",
+                    event="ENTRY_EVALUATION_ERROR",
+                    outcome="ERROR",
+                    ticker=ticker,
+                    reason_code="INTRADAY_MONITOR_EXCEPTION",
+                    reason_detail=repr(_e),
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now,
+                    dedupe_key=("INTRADAY_MONITOR_EXCEPTION", type(_e).__name__),
+                )
             continue
 
     broker.save_engine_positions(engine)
