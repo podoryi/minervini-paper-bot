@@ -46,8 +46,8 @@ New execution events use a three-level identifier chain:
 - `fill_id`: the individual paper fill row.
 
 The same identifiers are written to the execution event and to the
-`paper_trades.csv` row. Audit event schema version is `1.2`. Each event also
-carries a UTC timestamp, process `run_id`, and active screening `scan_id`.
+`paper_trades.csv` row. Audit event schema version is `1.3`. Each event also carries a UTC timestamp,
+process `run_id`, active screening `scan_id`, and monotonic per-run `seq_no`.
 Realized entry fills are not deduplicated by ticker/reason; each accepted fill
 receives its own event and `fill_id`, so same-day stop-and-re-entry remains
 observable.
@@ -72,10 +72,35 @@ existing extra columns are not shifted. If the old file cannot be read or
 atomically replaced, initialization fails rather than writing misaligned rows.
 
 The `decision_audit.csv` event logger also atomically migrates legacy headers
-to schema `1.2`, preserving historical schema-`1.0` rows with blank ID values.
+to schema `1.3`, preserving historical schema-`1.0` rows with blank ID values.
 If that migration cannot be completed, the logger fails open without appending
 misaligned rows or interrupting the trading strategy. The CLV report distinguishes
 these historical rows and retains composite matching only for legacy records.
+
+## Audit log self-integrity and screening write performance
+
+Every non-deduplicated event attempt consumes a monotonic `seq_no` within its
+process `run_id`. If the CSV append/flush/fsync fails, the strategy remains
+fail-open, but the attempted sequence is not reused. The logger increments
+`dropped_since_last_ok` and `dropped_total`; the next successful row carries
+those counters.
+
+A best-effort atomic `paper_logs/audit_health.json` sidecar records the
+last attempted and last successful sequence, cumulative dropped count, latest
+error and health status. It is written when an audit write fails and after a
+later successful write recovers. It is deliberately separate from the strategy
+state and cannot block the strategy if the health file also fails.
+
+Screening-stage rows use a batch append: the logger opens the CSV once and
+performs one flush/fsync for the batch. Entry/add/exit and other state-transition
+events keep immediate synchronous append/flush/fsync. Screening-event
+deduplication is scoped to the active `scan_id`, so a second screening cycle
+on the same ET date does not suppress its own candidate outcomes.
+
+The CLV report checks for missing, duplicate and out-of-order sequence numbers,
+declared drops, sidecar errors and disagreement between the sidecar's last
+successful sequence and the CSV. A recovered write does not erase an earlier
+audit gap; it remains visible as `AUDIT_LOG_GAP`.
 
 The current `MockUSBroker` emits one trade row for each successful
 `buy_market` or `sell_market` call. The ID hierarchy and CLV roll-up support
