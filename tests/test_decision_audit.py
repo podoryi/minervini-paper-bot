@@ -303,6 +303,33 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.assertEqual(run["last_successful_seq_no"], 3)
         self.assertEqual(run["dropped_total"], 1)
 
+    def test_health_sidecar_retains_history_beyond_one_hundred_runs(self):
+        health_path = self.path.with_name("audit_health.json")
+        prior_runs = [
+            {
+                "run_id": f"historical-run-{index:03d}",
+                "status": "DEGRADED",
+                "last_attempted_seq_no": 2,
+                "last_successful_seq_no": 1,
+                "dropped_since_last_ok": 1,
+                "dropped_total": 1,
+                "last_error": "simulated historical write failure",
+            }
+            for index in range(125)
+        ]
+        health_path.write_text(
+            json.dumps({"schema_version": "1.0", "runs": prior_runs}),
+            encoding="utf-8",
+        )
+
+        self.logger._write_health_snapshot("DEGRADED")
+        saved = json.loads(health_path.read_text(encoding="utf-8"))
+        run_ids = {item["run_id"] for item in saved["runs"]}
+        self.assertEqual(len(saved["runs"]), 126)
+        self.assertIn("historical-run-000", run_ids)
+        self.assertIn("historical-run-124", run_ids)
+        self.assertIn("test-run", run_ids)
+
     def test_logging_failure_never_raises_into_strategy(self):
         blocked_path = Path(self.temp.name) / "path_is_a_file"
         blocked_path.write_text("not a directory", encoding="utf-8")
