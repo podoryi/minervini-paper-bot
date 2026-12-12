@@ -1,5 +1,6 @@
 import json
 import os
+from broker_api import BrokerPersistenceError
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -286,8 +287,8 @@ def auto_park_sgov_if_bear(
     if hasattr(broker, "_load_state"):
         try:
             broker._load_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            raise BrokerPersistenceError("could not reload the paper account state safely.") from exc
     cash = float(getattr(broker, "cash", 0.0) or 0.0)
     investable = cash - float(cash_buffer)
     if investable < float(min_park_usd):
@@ -301,22 +302,47 @@ def auto_park_sgov_if_bear(
     if shares <= 0:
         return 0.0
 
-    fill_px = broker.buy_market("SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px)
+    before_sgov_shares = 0.0
+    broker_holdings = getattr(broker, "holdings", {})
+    if isinstance(broker_holdings, dict):
+        before_sgov_shares = float(
+            broker_holdings.get("SGOV", {}).get("shares", 0.0)
+        )
+    fill_px = broker.buy_market(
+        "SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px,
+        defer_state_save=engine is not None,
+    )
     if fill_px and fill_px > 0 and engine is not None:
         try:
             from execution_engine import Position
-            from datetime import datetime
+            after_sgov_shares = float(
+                getattr(broker, "holdings", {}).get("SGOV", {}).get("shares", 0.0)
+            )
+            actual_added_shares = after_sgov_shares - before_sgov_shares
+            if actual_added_shares <= 0:
+                raise BrokerPersistenceError(
+                    "SGOV buy returned a fill price but broker holdings did not increase."
+                )
             if "SGOV" in engine.positions:
                 pos = engine.positions["SGOV"]
-                tot_sh = pos.shares + shares
-                pos.avg_price = (pos.avg_price * pos.shares + fill_px * shares) / tot_sh
-                pos.shares = round(tot_sh, 4)
+                total_shares = pos.shares + actual_added_shares
+                pos.avg_price = (
+                    (pos.avg_price * pos.shares) + (fill_px * actual_added_shares)
+                ) / total_shares
+                pos.shares = round(total_shares, 4)
             else:
-                engine.positions["SGOV"] = _build_sgov_position(Position, fill_px, shares)
+                engine.positions["SGOV"] = _build_sgov_position(
+                    Position, fill_px, actual_added_shares
+                )
             if hasattr(broker, "save_engine_positions"):
                 broker.save_engine_positions(engine)
-        except Exception:
-            pass
+        except BrokerPersistenceError:
+            raise
+        except Exception as exc:
+            if getattr(broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "SGOV position update failed after a paper fill but before its state commit."
+                ) from exc
     return shares
 
 
@@ -339,8 +365,8 @@ def ensure_cash_from_sgov(
     if hasattr(broker, "_load_state"):
         try:
             broker._load_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            raise BrokerPersistenceError("could not reload the paper account state safely.") from exc
     cash = float(getattr(broker, "cash", 0.0) or 0.0)
     shortfall = float(required_usd) - cash
     if shortfall <= 0:
@@ -363,15 +389,24 @@ def ensure_cash_from_sgov(
     if sell_shares <= 0:
         return cash
 
-    fill_px = broker.sell_market("SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px)
+    fill_px = broker.sell_market(
+        "SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px,
+        defer_state_save=engine is not None,
+    )
     if fill_px and fill_px > 0:
-        if sgov_pos is not None and engine is not None and hasattr(engine, "positions"):
-            rem = round(float(sgov_pos.shares) - sell_shares, 4)
-            if rem <= 0.0001:
+        if engine is not None and hasattr(engine, "positions"):
+            after_sgov_shares = float(
+                getattr(broker, "holdings", {}).get("SGOV", {}).get("shares", 0.0)
+            )
+            if after_sgov_shares <= 0.0001:
                 engine.positions.pop("SGOV", None)
+            elif sgov_pos is not None:
+                sgov_pos.shares = round(after_sgov_shares, 4)
             else:
-                sgov_pos.shares = rem
-        if hasattr(broker, "save_engine_positions"):
+                raise BrokerPersistenceError(
+                    "SGOV sell filled but the engine has no corresponding strategy position."
+                )
+        if engine is not None and hasattr(broker, "save_engine_positions"):
             broker.save_engine_positions(engine)
 
     return float(getattr(broker, "cash", cash))

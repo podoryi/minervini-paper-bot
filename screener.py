@@ -30,6 +30,8 @@ class ScreenerSignal:
 class MinerviniScreener:
     def __init__(self, config: TradingConfig):
         self.cfg = config
+        # Read-only diagnostics; does not affect the screener's output.
+        self.last_scan_audit: list[dict] = []
 
     def add_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
@@ -157,6 +159,7 @@ class MinerviniScreener:
         meta_map = meta_map or {}
         rs_map = {}
         processed_dfs = {}
+        audit_rows: list[dict] = []
 
         for ticker, raw_df in universe_data.items():
             df = self.add_indicators(raw_df)
@@ -164,6 +167,7 @@ class MinerviniScreener:
             rs_map[ticker] = self.compute_relative_strength(df, index_df)
 
         if not rs_map:
+            self.last_scan_audit = []
             return []
 
         rs_series = pd.Series(rs_map)
@@ -172,19 +176,59 @@ class MinerviniScreener:
         rs_passed = []
         stage2_passed = []
         tech_candidates = []
+        rs_rejected_count = 0
 
         for ticker, df in processed_dfs.items():
+            rs_pct = round(float(rs_percentiles[ticker]), 2)
             if rs_percentiles[ticker] < self.cfg.min_rs_percentile:
+                # Aggregate broad-market RS rejects below to avoid a
+                # per-symbol fsync storm on a large universe.
+                rs_rejected_count += 1
                 continue
             rs_passed.append(ticker)
+            audit_rows.append({
+                "ticker": ticker, "stage": "SCREEN_RS",
+                "event": "CANDIDATE_PASSED", "outcome": "PASS",
+                "reason_code": "RS_PERCENTILE_PASSED",
+                "rs_percentile": rs_pct,
+            })
 
             if not self.check_stage2_template(df):
+                audit_rows.append({
+                    "ticker": ticker, "stage": "SCREEN_STAGE2",
+                    "event": "CANDIDATE_FILTERED", "outcome": "BLOCKED",
+                    "reason_code": "STAGE2_TEMPLATE_FAILED",
+                    "reason_detail": "Moving-average alignment, 200MA trend, or 52-week position condition failed.",
+                    "rs_percentile": rs_pct,
+                })
                 continue
-            stage2_passed.append((ticker, round(float(rs_percentiles[ticker]), 1)))
+            stage2_passed.append((ticker, rs_pct))
+            audit_rows.append({
+                "ticker": ticker, "stage": "SCREEN_STAGE2",
+                "event": "CANDIDATE_PASSED", "outcome": "PASS",
+                "reason_code": "STAGE2_TEMPLATE_PASSED",
+                "rs_percentile": rs_pct,
+            })
 
             pattern = self.detect_power_play(df) or self.detect_vcp_and_pivot(df)
-            if pattern:
-                tech_candidates.append((ticker, df, pattern, round(float(rs_percentiles[ticker]), 1)))
+            if not pattern:
+                audit_rows.append({
+                    "ticker": ticker, "stage": "SCREEN_TECHNICAL",
+                    "event": "CANDIDATE_FILTERED", "outcome": "BLOCKED",
+                    "reason_code": "NO_TECHNICAL_PATTERN",
+                    "rs_percentile": rs_pct,
+                })
+                continue
+            audit_rows.append({
+                "ticker": ticker, "stage": "SCREEN_TECHNICAL",
+                "event": "CANDIDATE_PASSED", "outcome": "PASS",
+                "reason_code": "TECHNICAL_PATTERN_PASSED",
+                "rs_percentile": rs_pct,
+                "pattern_type": pattern.get("pattern_type", ""),
+                "pivot_price": pattern.get("pivot_price", ""),
+                "suggested_stop": pattern.get("suggested_stop", ""),
+            })
+            tech_candidates.append((ticker, df, pattern, rs_pct))
 
         print(f"[실적·정량대용지표·어닝일정·재료 검증] 기술적 VCP 통과 {len(tech_candidates)}개 종목 심층 분석 중...")
         signals: List[ScreenerSignal] = []
@@ -194,8 +238,25 @@ class MinerviniScreener:
             if not rep.passed:
                 reason_txt = rep.llm_note if rep.llm_note else rep.summary
                 print(f"   (제외) {ticker}: {reason_txt}")
+                audit_rows.append({
+                    "ticker": ticker, "stage": "SCREEN_FUNDAMENTAL",
+                    "event": "CANDIDATE_FILTERED", "outcome": "BLOCKED",
+                    "reason_code": "FUNDAMENTAL_CATALYST_GATE_FAILED",
+                    "reason_detail": str(reason_txt),
+                    "rs_percentile": rs_val,
+                    "pattern_type": pattern.get("pattern_type", ""),
+                })
                 continue
 
+            audit_rows.append({
+                "ticker": ticker, "stage": "SCREEN_FUNDAMENTAL",
+                "event": "CANDIDATE_PASSED", "outcome": "PASS",
+                "reason_code": "FUNDAMENTAL_CATALYST_GATE_PASSED",
+                "rs_percentile": rs_val,
+                "pattern_type": pattern.get("pattern_type", ""),
+                "priority_score": rep.priority_score,
+                "fund_grade": rep.grade,
+            })
             info = meta_map.get(ticker, {})
             signals.append(
                 ScreenerSignal(
@@ -228,4 +289,32 @@ class MinerviniScreener:
         )
 
         signals.sort(key=lambda x: (-x.priority_score, -x.rs_score))
+        for signal in signals:
+            audit_rows.append({
+                "ticker": signal.ticker, "stage": "SCREEN_FINAL",
+                "event": "FINAL_SIGNAL_ACCEPTED", "outcome": "PASS",
+                "reason_code": "ALL_SCREENING_GATES_PASSED",
+                "rs_percentile": signal.rs_score,
+                "pattern_type": signal.pattern_type,
+                "priority_score": signal.priority_score,
+                "fund_grade": signal.fund_grade,
+                "pivot_price": signal.pivot_price,
+                "suggested_stop": signal.suggested_stop,
+            })
+        audit_rows.insert(0, {
+            "ticker": "",
+            "stage": "SCREEN_RS_SUMMARY",
+            "event": "SCREEN_STAGE_SUMMARY",
+            "outcome": "INFO",
+            "reason_code": "RS_PERCENTILE_FILTER_SUMMARY",
+            "reason_detail": (
+                f"evaluated={len(processed_dfs)}; passed={len(rs_passed)}; "
+                f"rejected={rs_rejected_count}; minimum={self.cfg.min_rs_percentile}"
+            ),
+            "evaluated_count": len(processed_dfs),
+            "passed_count": len(rs_passed),
+            "rejected_count": rs_rejected_count,
+            "minimum_rs_percentile": self.cfg.min_rs_percentile,
+        })
+        self.last_scan_audit = audit_rows
         return signals
