@@ -125,6 +125,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         self.assertNotEqual(rows[0]["event_id"], rows[1]["event_id"])
 
     def test_legacy_event_csv_is_migrated_without_losing_rows(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         legacy_fields = [
             field for field in FIELDS
             if field not in {"decision_id", "client_order_id", "fill_id"}
