@@ -30,6 +30,7 @@ class MockUSBroker:
         self.last_prices: dict = {}
         self.holdings: dict = {}
         self._state_commit_pending = False
+        self._last_saved_last_prices: dict = {}
 
         self._init_csv_files()
         self._load_state()
@@ -136,6 +137,7 @@ class MockUSBroker:
             self.cash = saved_cash
             self.holdings = saved_holdings
             self.last_prices = data.get("last_prices", {})
+            self._last_saved_last_prices = dict(self.last_prices)
             print(
                 f"[가상계좌 복원 완료] 현금: ${self.cash:,.2f} | "
                 f"보유종목: {list(self.holdings.keys())} | 총 평가액: ${self.get_total_equity():,.2f}"
@@ -170,6 +172,7 @@ class MockUSBroker:
                 target.flush()
                 os.fsync(target.fileno())
             os.replace(temp_path, self.state_path)
+            self._last_saved_last_prices = dict(self.last_prices)
             self._state_commit_pending = False
         except Exception as exc:
             self._state_commit_pending = True
@@ -220,7 +223,11 @@ class MockUSBroker:
                 "eight_week_hold": bool(getattr(pos, "eight_week_hold", False)),
                 "last_counted_date": getattr(pos, "last_counted_date", ""),
             }
-        if not self._state_commit_pending and new_holdings == self.holdings:
+        if (
+            not self._state_commit_pending
+            and new_holdings == self.holdings
+            and self.last_prices == self._last_saved_last_prices
+        ):
             return False
         self.holdings = new_holdings
         self._save_state()
