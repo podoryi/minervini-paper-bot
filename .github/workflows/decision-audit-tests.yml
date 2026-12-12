@@ -8,12 +8,23 @@ on:
 
 jobs:
   unit-tests:
-    runs-on: ubuntu-latest
+    name: Paper safety tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Verify local runtime files remain ignored
+        run: |
+          git check-ignore -q paper_logs/bot.lock
+          git check-ignore -q paper_logs/audit_health.json
       - name: Compile modified strategy modules
         run: python -m py_compile decision_audit.py broker_api.py screener.py execution_engine.py main.py
       - name: Run logger and paper broker audit tests
