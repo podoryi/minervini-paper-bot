@@ -877,21 +877,20 @@ if __name__ == "__main__":
     risk_mgr = RiskManager(cfg)
     engine = ExecutionEngine(cfg, risk_mgr, broker)
 
-    broker.sync_engine_positions(engine)
-    target_tickers, meta_map = get_full_us_universe()
-
     process_health = ProcessHealthMonitor(run_id=engine.audit_logger.run_id)
     engine.process_health = process_health
     process_health.start()
 
     try:
+        broker.sync_engine_positions(engine)
+        target_tickers, meta_map = get_full_us_universe()
         cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
         process_health.heartbeat("INITIAL_SCREENING_COMPLETE", force=True)
 
         last_screen_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
         last_close_check_date = None
 
-        print("\\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
+        print("\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
         while True:
             process_health.heartbeat("MAIN_LOOP")
             us_now = datetime.now(US_TZ)
