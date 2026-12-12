@@ -36,7 +36,7 @@ class MockUSBroker:
                     "kst_time", "et_time", "action", "ticker", "shares",
                     "fill_price_usd", "amount_usd", "pnl_usd", "pnl_pct",
                     "cash_after_usd", "total_equity_usd", "reason",
-                    "decision_id", "client_order_id", "fill_id", "scan_id",
+                    "decision_id", "client_order_id", "fill_id", "run_id", "scan_id",
                 ])
         else:
             self._ensure_trade_audit_columns()
@@ -74,7 +74,7 @@ class MockUSBroker:
                     + ", ".join(sorted(missing_core))
                 )
             new_fields = old_fields + [
-                field for field in ("decision_id", "client_order_id", "fill_id", "scan_id")
+                field for field in ("decision_id", "client_order_id", "fill_id", "run_id", "scan_id")
                 if field not in old_fields
             ]
             if new_fields == old_fields:
@@ -204,7 +204,7 @@ class MockUSBroker:
     def buy_market(
         self, ticker: str, shares: float, reason: str = "", price: float = None,
         decision_id: str = "", client_order_id: str = "", fill_id: str = "",
-        scan_id: str = "",
+        run_id: str = "", scan_id: str = "",
     ) -> float:
         ref_px = price or self.last_prices.get(ticker)
         shares = round(float(shares), 4)
@@ -247,7 +247,7 @@ class MockUSBroker:
             "cash_after_usd": round(self.cash, 2),
             "total_equity_usd": round(tot_eq, 2), "reason": reason,
             "decision_id": decision_id, "client_order_id": client_order_id,
-            "fill_id": fill_id, "scan_id": scan_id,
+            "fill_id": fill_id, "run_id": run_id, "scan_id": scan_id,
         })
 
         self._save_state()
@@ -257,6 +257,7 @@ class MockUSBroker:
     def sell_market(
         self, ticker: str, shares: float, reason: str = "", price: float = None,
         decision_id: str = "", client_order_id: str = "", fill_id: str = "",
+        run_id: str = "", scan_id: str = "",
     ) -> float:
         if ticker not in self.holdings or shares <= 0:
             return 0.0
@@ -287,7 +288,7 @@ class MockUSBroker:
             "cash_after_usd": round(self.cash, 2),
             "total_equity_usd": round(tot_eq, 2), "reason": reason,
             "decision_id": decision_id, "client_order_id": client_order_id,
-            "fill_id": fill_id,
+            "fill_id": fill_id, "run_id": run_id, "scan_id": scan_id,
         })
 
         self._save_state()
