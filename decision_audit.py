@@ -23,7 +23,8 @@ ET = ZoneInfo("America/New_York")
 
 FIELDS = [
     "schema_version", "event_id", "decision_id", "client_order_id", "fill_id",
-    "event_time_kst", "event_time_et", "session_date_et", "run_id",
+    "event_time_kst", "event_time_et", "event_time_utc",
+    "session_date_et", "run_id", "scan_id",
     "stage", "event", "outcome",
     "reason_code", "reason_detail", "ticker", "market_regime",
     "strategy_source", "current_price", "open_price", "pivot_price",
@@ -53,6 +54,7 @@ class DecisionAuditLogger:
                  run_id: str | None = None):
         self.path = Path(path)
         self.run_id = run_id or uuid.uuid4().hex
+        self.current_scan_id = ""
         self._seen: set[tuple[str, ...]] = set()
         self._lock = Lock()
         self._schema_ready = True
@@ -61,6 +63,10 @@ class DecisionAuditLogger:
         except Exception:
             # Schema migration is diagnostic I/O and must not stop the strategy.
             self._schema_ready = False
+
+    def set_scan_id(self, scan_id: str) -> None:
+        """Set the active screening cycle inherited by subsequent audit events."""
+        self.current_scan_id = str(scan_id or "")
 
     def _ensure_schema(self) -> None:
         """Atomically migrate a legacy event CSV to the current header."""
@@ -147,12 +153,14 @@ class DecisionAuditLogger:
                 exists = self.path.exists() and self.path.stat().st_size > 0
                 row = {field: "" for field in FIELDS}
                 row.update({
-                    "schema_version": "1.1",
+                    "schema_version": "1.2",
                     "event_id": uuid.uuid4().hex,
                     "event_time_kst": timestamp_kst.isoformat(timespec="seconds"),
                     "event_time_et": timestamp_et.isoformat(timespec="seconds"),
+                    "event_time_utc": timestamp_et.astimezone(timezone.utc).isoformat(timespec="seconds"),
                     "session_date_et": timestamp_et.date().isoformat(),
                     "run_id": self.run_id,
+                    "scan_id": self.current_scan_id,
                     "stage": stage,
                     "event": event,
                     "outcome": outcome,
@@ -163,7 +171,8 @@ class DecisionAuditLogger:
                 for name, value in context.items():
                     if name in row and name not in {
                         "schema_version", "event_id", "event_time_kst",
-                        "event_time_et", "session_date_et", "run_id",
+                        "event_time_et", "event_time_utc", "session_date_et",
+                        "run_id", "scan_id",
                         "stage", "event", "outcome", "reason_code",
                         "reason_detail", "ticker",
                     }:
