@@ -43,15 +43,17 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         self.assertIn("decision_id", headers)
         self.assertIn("client_order_id", headers)
         self.assertIn("fill_id", headers)
+        self.assertIn("run_id", headers)
+        self.assertIn("scan_id", headers)
         self.assertEqual(buy_price, 10.0)
         self.assertEqual(sell_price, 10.0)
         self.assertEqual(len(rows), 2)
         self.assertEqual(
-            (rows[0]["decision_id"], rows[0]["client_order_id"], rows[0]["fill_id"], rows[0]["scan_id"]),
+            (rows[0]["decision_id"], rows[0]["client_order_id"], rows[0]["fill_id"], rows[0]["run_id"], rows[0]["scan_id"]),
             ("decision-buy", "order-buy", "fill-buy", "run-buy", "scan-buy"),
         )
         self.assertEqual(
-            (rows[1]["decision_id"], rows[1]["client_order_id"], rows[1]["fill_id"], rows[1]["scan_id"]),
+            (rows[1]["decision_id"], rows[1]["client_order_id"], rows[1]["fill_id"], rows[1]["run_id"], rows[1]["scan_id"]),
             ("decision-sell", "order-sell", "fill-sell", "run-sell", "scan-sell"),
         )
 
@@ -76,6 +78,7 @@ class PaperBrokerAuditIdTests(unittest.TestCase):
         self.assertEqual(headers[:len(legacy_headers)], legacy_headers)
         self.assertTrue({"decision_id", "client_order_id", "fill_id"}.issubset(headers))
         self.assertIn("scan_id", headers)
+        self.assertIn("run_id", headers)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "OLD")
         self.assertEqual(rows[0]["shares"], "1.25")
