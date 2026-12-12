@@ -73,7 +73,7 @@ def fetch_market_data(symbols: list[str]) -> dict[str, pd.DataFrame]:
 def load_watchlist_meta() -> list[dict]:
     wl_path = Path("paper_logs/active_watchlist.json")
     if wl_path.exists():
-        raw = json.loads(wl_path.read_text(encoding="utf-8"))
+        raw = json.loads(wl_path.read_text(encoding="utf-8-sig"))
         items = raw if isinstance(raw, list) else raw.get("watchlist", raw.get("signals", []))
         if items:
             return [it if isinstance(it, dict) else {"ticker": str(it)} for it in items]
@@ -82,7 +82,7 @@ def load_watchlist_meta() -> list[dict]:
 def load_holdings() -> list[dict]:
     h_path = Path("paper_logs/toss_holdings.json")
     if h_path.exists():
-        raw = json.loads(h_path.read_text(encoding="utf-8"))
+        raw = json.loads(h_path.read_text(encoding="utf-8-sig"))
         return raw.get("holdings", [])
     return []
 
@@ -90,7 +90,7 @@ def write_summary(md_text: str) -> None:
     print(md_text)
     out_path = Path("paper_logs/cloud_audit.md")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(md_text, encoding="utf-8")
+    out_path.write_text(md_text, encoding="utf-8-sig")
 
 def run_scan() -> None:
     now_kst = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d %H:%M KST")
@@ -209,3 +209,4 @@ def run_scan() -> None:
 
 if __name__ == "__main__":
     run_scan()
+

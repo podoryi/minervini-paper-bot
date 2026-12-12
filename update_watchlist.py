@@ -46,7 +46,7 @@ def update_watchlist() -> None:
         print(f"[ERROR] {WL_PATH} 파일을 찾을 수 없습니다.")
         return
 
-    raw = json.loads(WL_PATH.read_text(encoding="utf-8"))
+    raw = json.loads(WL_PATH.read_text(encoding="utf-8-sig"))
     is_list = isinstance(raw, list)
     items = raw if is_list else raw.get("watchlist", raw.get("signals", []))
     if not items:
@@ -97,8 +97,9 @@ def update_watchlist() -> None:
     if isinstance(raw, dict):
         raw["updated_at"] = now_str
 
-    WL_PATH.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    WL_PATH.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8-sig")
     print(f"\n[OK] 총 {updated_cnt}/{len(tickers)}개 종목 active_watchlist.json 갱신 완료 ({now_str})")
 
 if __name__ == "__main__":
     update_watchlist()
+
