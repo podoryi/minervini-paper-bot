@@ -832,13 +832,13 @@ class ExecutionEngine:
         if gain_pct >= 0.15:
             if pos.days_held >= 15 and sma50 > 0 and c_px < sma50:
                 reason = self._build_exit_reason(pos, "50일선추세이탈(+15%이상)")
-                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
                 del self.positions[ticker]
                 return
         else:
             if pos.days_held >= 5 and low20_px > 0 and c_px < low20_px:
                 reason = self._build_exit_reason(pos, "터틀20일저점이탈")
-                self.broker.sell_market(ticker, pos.shares, reason=reason)
+                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
                 del self.positions[ticker]
                 return
 
