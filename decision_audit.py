@@ -21,8 +21,9 @@ KST = ZoneInfo("Asia/Seoul")
 ET = ZoneInfo("America/New_York")
 
 FIELDS = [
-    "schema_version", "event_id", "event_time_kst", "event_time_et",
-    "session_date_et", "run_id", "stage", "event", "outcome",
+    "schema_version", "event_id", "decision_id", "client_order_id", "fill_id",
+    "event_time_kst", "event_time_et", "session_date_et", "run_id",
+    "stage", "event", "outcome",
     "reason_code", "reason_detail", "ticker", "market_regime",
     "strategy_source", "current_price", "open_price", "pivot_price",
     "max_buy_price", "projected_volume", "volume_sma50", "volume_ratio",
