@@ -545,16 +545,52 @@ class ExecutionEngine:
                 and (current_vol >= vol_sma50 * 1.3 or projected_vol >= vol_sma50 * 1.35)
             ):
                 add_qty = self.risk_mgr.get_confirmation_shares(equity, pos.shares, current_price, pos.stop_price)
+                add_audit_context = {
+                    "market_regime": getattr(self.cfg, "market_regime", ""),
+                    "current_price": current_price,
+                    "pivot_price": pos.pivot_price,
+                    "cash_usd": getattr(self.broker, "cash", None),
+                    "equity_usd": equity,
+                    "open_positions_count": len(self.positions),
+                    "max_positions_setting": getattr(self.cfg, "max_positions", None),
+                    "initial_position_pct": getattr(self.cfg, "initial_position_pct", None),
+                    "target_shares": add_qty,
+                    "strategy_source": "execution_engine.position_add",
+                }
                 if add_qty > 0:
+                    self.audit_logger.record(
+                        stage="ADD_TRIGGER", event="ADD_TRIGGERED", outcome="TRIGGERED",
+                        ticker=ticker, reason_code="GAIN_2PCT_AND_VOLUME_CONFIRMATION",
+                        reason_detail=(
+                            f"gain_pct={gain_pct:.6f}; current_vol={current_vol}; "
+                            f"projected_vol={projected_vol}; volume_sma50={vol_sma50}"
+                        ),
+                        now=now, dedupe_key=("GAIN_2PCT_AND_VOLUME_CONFIRMATION",),
+                        **add_audit_context,
+                    )
                     ensure_cash_from_sgov(self.broker, self, required_usd=float(add_qty) * float(current_price) * 1.005)
                     # [V5.3_G] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
                     _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
                     if not _sq_ok:
+                        self.audit_logger.record(
+                            stage="ADD_GUARD", event="ADD_BLOCKED", outcome="BLOCKED",
+                            ticker=ticker, reason_code="SQUAT_FILTER_BLOCKED",
+                            reason_detail=str(_sq_msg), now=now,
+                            dedupe_key=("SQUAT_FILTER_BLOCKED", str(_sq_msg)),
+                            **add_audit_context,
+                        )
                         print(f'[V5.3_G] {ticker} 진입 보류: {_sq_msg}')
                         return None
                     # [V5.3_G] 신규 매수 전 계좌 Open Heat 3.5% 상한 검증
                     _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(add_qty) * float(current_price)))
                     if not _oh_ok:
+                        self.audit_logger.record(
+                            stage="ADD_GUARD", event="ADD_BLOCKED", outcome="BLOCKED",
+                            ticker=ticker, reason_code="OPEN_HEAT_LIMIT_BLOCKED",
+                            reason_detail=str(_oh_msg), now=now,
+                            dedupe_key=("OPEN_HEAT_LIMIT_BLOCKED", str(_oh_msg)),
+                            **add_audit_context,
+                        )
                         print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                         return None
                     fill_price = self._audit_buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT", now=now)
@@ -565,6 +601,17 @@ class ExecutionEngine:
                         pos.tranche = 2
                         sepa_1r_stop = round(pos.avg_price * 0.94, 4)
                         pos.stop_price = max(pos.stop_price, sepa_1r_stop)
+                else:
+                    self.audit_logger.record(
+                        stage="ADD_SIZING", event="ADD_BLOCKED", outcome="BLOCKED",
+                        ticker=ticker, reason_code="ZERO_OR_INVALID_ADD_QUANTITY",
+                        reason_detail=(
+                            f"equity={equity}; shares={pos.shares}; price={current_price}; "
+                            f"stop={pos.stop_price}"
+                        ),
+                        now=now, dedupe_key=("ZERO_OR_INVALID_ADD_QUANTITY",),
+                        **add_audit_context,
+                    )
                 return
 
             # [V5.0_RAW] 장중 SPY 20MA 이탈(BEAR) 동기화: 비레거시 1R 미달 포지션 즉시 SGOV 대피
