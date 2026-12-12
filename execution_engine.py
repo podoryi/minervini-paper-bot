@@ -500,17 +500,26 @@ class ExecutionEngine:
         pyr_shares = 0.0
         pyr_cost = 0.0
         if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
-            pyr_shares = round(add_usd / exec_price, 6)
-            if pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
-                self._audit_buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_80PCT")
-                pyr_cost = add_usd
-                tot_rem = rem_shares + pyr_shares
-                blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
-                blended_stop = round(blended_avg * 1.002, 4)
-                pos.shares = round(tot_rem, 6)
-                pos.avg_price = round(blended_avg, 4)
-                pos.stop_price = max(float(pos.stop_price), blended_stop)
-                pos.pyramided = True
+            requested_pyr_shares = round(add_usd / exec_price, 6)
+            if requested_pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
+                before_add_shares = self._broker_holding_shares(ticker)
+                fill_price = self._audit_buy_market(
+                    ticker, requested_pyr_shares, reason="PYRAMID_10PCT_TIER1_80PCT"
+                )
+                if fill_price and fill_price > 0:
+                    pyr_shares = self._broker_holding_shares(ticker) - before_add_shares
+                    if pyr_shares <= 0:
+                        raise BrokerPersistenceError(
+                            f"{ticker} milestone add returned a fill price but broker holdings did not increase."
+                        )
+                    pyr_cost = fill_price * pyr_shares
+                    tot_rem = rem_shares + pyr_shares
+                    blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
+                    blended_stop = round(blended_avg * 1.002, 4)
+                    pos.shares = round(tot_rem, 6)
+                    pos.avg_price = round(blended_avg, 4)
+                    pos.stop_price = max(float(pos.stop_price), blended_stop)
+                    pos.pyramided = True
 
         return {
             "is_tier1": is_tier1,
@@ -532,6 +541,27 @@ class ExecutionEngine:
     def _commit_engine_state(self):
         if hasattr(self.broker, "save_engine_positions"):
             self.broker.save_engine_positions(self)
+
+    def _broker_holding_shares(self, ticker: str) -> float:
+        holdings = getattr(self.broker, "holdings", None)
+        if not isinstance(holdings, dict):
+            raise BrokerPersistenceError(
+                "broker holdings are unavailable after a paper fill; account state is uncertain."
+            )
+        item = holdings.get(ticker)
+        if item is None:
+            return 0.0
+        try:
+            shares = float(item.get("shares", 0.0))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise BrokerPersistenceError(
+                f"broker holdings quantity for {ticker} is unreadable after a paper fill."
+            ) from exc
+        if not math.isfinite(shares) or shares < 0:
+            raise BrokerPersistenceError(
+                f"broker holdings quantity for {ticker} is invalid after a paper fill."
+            )
+        return shares
 
     def on_intraday_tick(self, *args, **kwargs):
         try:
@@ -640,10 +670,18 @@ class ExecutionEngine:
                         )
                         print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                         return None
+                    before_add_shares = self._broker_holding_shares(ticker)
                     fill_price = self._audit_buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT", now=now)
                     if fill_price > 0:
-                        total_cost = (pos.avg_price * pos.shares) + (fill_price * add_qty)
-                        pos.shares = round(pos.shares + add_qty, 4)
+                        actual_add_shares = (
+                            self._broker_holding_shares(ticker) - before_add_shares
+                        )
+                        if actual_add_shares <= 0:
+                            raise BrokerPersistenceError(
+                                f"{ticker} add returned a fill price but broker holdings did not increase."
+                            )
+                        total_cost = (pos.avg_price * pos.shares) + (fill_price * actual_add_shares)
+                        pos.shares = round(pos.shares + actual_add_shares, 4)
                         pos.avg_price = total_cost / pos.shares
                         pos.tranche = 2
                         sepa_1r_stop = round(pos.avg_price * 0.94, 4)
@@ -686,7 +724,7 @@ class ExecutionEngine:
             if _c_hit:
                 _c_qty = round(pos.shares * 0.5, 4) if self.cfg.use_fractional_shares else float(int(pos.shares // 2))
                 if _c_qty > 0 and self._audit_sell_market(ticker, _c_qty, reason=_c_msg, now=now) > 0:
-                    pos.shares = round(pos.shares - _c_qty, 4)
+                    pos.shares = self._broker_holding_shares(ticker)
                     pos.partial_sold = True
                     pos.stop_price = max(pos.stop_price, round(pos.avg_price * 1.003, 4))
 
@@ -858,12 +896,7 @@ class ExecutionEngine:
                 print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                 return None
 
-            broker_holdings = getattr(self.broker, "holdings", {})
-            old_broker_shares = 0.0
-            try:
-                old_broker_shares = float(broker_holdings.get(ticker, {}).get("shares", 0.0))
-            except Exception:
-                old_broker_shares = 0.0
+            old_broker_shares = self._broker_holding_shares(ticker)
 
             decision_id = uuid.uuid4().hex
             client_order_id = uuid.uuid4().hex
@@ -889,13 +922,13 @@ class ExecutionEngine:
                 )
                 return None
 
-            actual_broker_shares = None
-            try:
-                actual_broker_shares = float(
-                    getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
-                ) - old_broker_shares
-            except Exception:
-                pass
+            actual_broker_shares = (
+                self._broker_holding_shares(ticker) - old_broker_shares
+            )
+            if actual_broker_shares <= 0:
+                raise BrokerPersistenceError(
+                    f"{ticker} buy returned a fill price but broker holdings did not increase."
+                )
 
             self.audit_logger.record(
                 stage="ENTRY_EXECUTION", event="ENTRY_ORDER_FILLED",
@@ -932,11 +965,11 @@ class ExecutionEngine:
             sepa_stop = round(fill_price * 0.94, 4)
             raw_stop = float(sig.suggested_stop or 0.0)
             init_stop = max(raw_stop, sepa_stop) if 0 < raw_stop < fill_price else sepa_stop
-            # Keep existing strategy behavior unchanged. The audit records any
-            # difference between requested and broker-filled size above.
+            # Persist the quantity actually recorded by the paper broker.
+            # Entry sizing and guards remain unchanged.
             self.positions[ticker] = Position(
                 ticker=ticker,
-                shares=trial_qty,
+                shares=actual_broker_shares,
                 avg_price=fill_price,
                 pivot_price=sig.pivot_price,
                 stop_price=init_stop,
