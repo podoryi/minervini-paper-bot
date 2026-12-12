@@ -64,6 +64,14 @@ class PaperPersistenceSafetyTests(unittest.TestCase):
         self.assertEqual(saved["shares"], 2.0)
         self.assertEqual(verify_startup_state()["status"], "PASS")
 
+    def test_price_snapshot_is_saved_even_when_strategy_holdings_are_unchanged(self):
+        self.broker.update_price("SPY", 500.0)
+        engine = SimpleNamespace(positions={})
+        self.assertTrue(self.broker.save_engine_positions(engine))
+        state = self._state()
+        self.assertEqual(state["last_prices"]["SPY"], 500.0)
+        self.assertFalse(self.broker.save_engine_positions(engine))
+
     def test_trade_append_failure_is_fatal_and_marks_commit_uncertain(self):
         self.broker.update_price("ABC", 10.0)
 
