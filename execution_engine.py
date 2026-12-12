@@ -495,6 +495,8 @@ class ExecutionEngine:
                 try:
                     ensure_cash_from_sgov(self.broker, self, required_usd=add_usd * 1.005)
                     avail_cash = float(getattr(self.broker, "cash", 0.0) or 0.0)
+                except BrokerPersistenceError:
+                    raise
                 except Exception:
                     pass
 
