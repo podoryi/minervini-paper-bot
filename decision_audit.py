@@ -90,7 +90,7 @@ class DecisionAuditLogger:
                 exists = self.path.exists() and self.path.stat().st_size > 0
                 row = {field: "" for field in FIELDS}
                 row.update({
-                    "schema_version": "1.0",
+                    "schema_version": "1.1",
                     "event_id": uuid.uuid4().hex,
                     "event_time_kst": timestamp_kst.isoformat(timespec="seconds"),
                     "event_time_et": timestamp_et.isoformat(timespec="seconds"),
