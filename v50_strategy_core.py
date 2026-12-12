@@ -406,7 +406,7 @@ def ensure_cash_from_sgov(
                 raise BrokerPersistenceError(
                     "SGOV sell filled but the engine has no corresponding strategy position."
                 )
-        if hasattr(broker, "save_engine_positions"):
+        if engine is not None and hasattr(broker, "save_engine_positions"):
             broker.save_engine_positions(engine)
 
     return float(getattr(broker, "cash", cash))
