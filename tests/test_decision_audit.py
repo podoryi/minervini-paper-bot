@@ -43,6 +43,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
             rows = list(reader)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "ABC")
+        self.assertEqual(rows[0]["schema_version"], "1.1")
         self.assertEqual(rows[0]["market_regime"], "")
         self.assertEqual(rows[0]["current_price"], "20.5")
         self.assertEqual(rows[0]["run_id"], "test-run")
