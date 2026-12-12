@@ -1,5 +1,6 @@
 import json
 import os
+from broker_api import BrokerPersistenceError
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -286,8 +287,8 @@ def auto_park_sgov_if_bear(
     if hasattr(broker, "_load_state"):
         try:
             broker._load_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            raise BrokerPersistenceError("could not reload the paper account state safely.") from exc
     cash = float(getattr(broker, "cash", 0.0) or 0.0)
     investable = cash - float(cash_buffer)
     if investable < float(min_park_usd):
@@ -301,7 +302,10 @@ def auto_park_sgov_if_bear(
     if shares <= 0:
         return 0.0
 
-    fill_px = broker.buy_market("SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px)
+    fill_px = broker.buy_market(
+        "SGOV", shares, reason="BEAR_SGOV_PARK", price=sgov_px,
+        defer_state_save=engine is not None,
+    )
     if fill_px and fill_px > 0 and engine is not None:
         try:
             from execution_engine import Position
@@ -315,8 +319,13 @@ def auto_park_sgov_if_bear(
                 engine.positions["SGOV"] = _build_sgov_position(Position, fill_px, shares)
             if hasattr(broker, "save_engine_positions"):
                 broker.save_engine_positions(engine)
-        except Exception:
-            pass
+        except BrokerPersistenceError:
+            raise
+        except Exception as exc:
+            if getattr(broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "SGOV position update failed after a paper fill but before its state commit."
+                ) from exc
     return shares
 
 
@@ -339,8 +348,8 @@ def ensure_cash_from_sgov(
     if hasattr(broker, "_load_state"):
         try:
             broker._load_state()
-        except Exception:
-            pass
+        except Exception as exc:
+            raise BrokerPersistenceError("could not reload the paper account state safely.") from exc
     cash = float(getattr(broker, "cash", 0.0) or 0.0)
     shortfall = float(required_usd) - cash
     if shortfall <= 0:
@@ -363,7 +372,10 @@ def ensure_cash_from_sgov(
     if sell_shares <= 0:
         return cash
 
-    fill_px = broker.sell_market("SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px)
+    fill_px = broker.sell_market(
+        "SGOV", sell_shares, reason="BULL_SGOV_UNPARK", price=sgov_px,
+        defer_state_save=engine is not None,
+    )
     if fill_px and fill_px > 0:
         if sgov_pos is not None and engine is not None and hasattr(engine, "positions"):
             rem = round(float(sgov_pos.shares) - sell_shares, 4)

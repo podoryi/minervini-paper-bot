@@ -35,3 +35,4 @@ live_board.py
 morning_brief.py
 paper_logs/*_cache.json
 paper_logs/daily_brief_latest.txt
+paper_logs/bot.lock

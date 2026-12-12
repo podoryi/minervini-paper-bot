@@ -10,6 +10,10 @@ KR_TZ = ZoneInfo("Asia/Seoul")
 LOG_DIR = "paper_logs"
 
 
+class BrokerPersistenceError(RuntimeError):
+    """A paper fill was recorded or may have been recorded, but durable state is uncertain."""
+
+
 class MockUSBroker:
     """자본 $1,350.00 영구 저장(JSON) 및 매매·자산·관심종목 일지(CSV) 자동 누적 가상 브로커"""
 
@@ -25,6 +29,7 @@ class MockUSBroker:
         self.slippage_pct = slippage_pct
         self.last_prices: dict = {}
         self.holdings: dict = {}
+        self._state_commit_pending = False
 
         self._init_csv_files()
         self._load_state()
@@ -111,6 +116,8 @@ class MockUSBroker:
                 handle, fieldnames=self.trade_csv_fields, extrasaction="ignore"
             )
             writer.writerow(row)
+            handle.flush()
+            os.fsync(handle.fileno())
 
     def _load_state(self):
         if os.path.exists(self.state_path):
@@ -138,6 +145,7 @@ class MockUSBroker:
             print(f"[신규 가상계좌 개설] 초기 자본금: ${self.initial_cash:,.2f}")
 
     def _save_state(self):
+        """Atomically replace the persisted paper account state."""
         data = {
             "initial_cash": round(self.initial_cash, 2),
             "cash": round(self.cash, 2),
@@ -145,8 +153,34 @@ class MockUSBroker:
             "last_prices": self.last_prices,
             "updated_kst": datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S"),
         }
-        with open(self.state_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        temp_path = None
+        try:
+            state_dir = os.path.dirname(os.path.abspath(self.state_path))
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="\\n",
+                dir=state_dir,
+                prefix=".paper_state_",
+                suffix=".tmp",
+                delete=False,
+            ) as target:
+                temp_path = target.name
+                json.dump(data, target, ensure_ascii=False, indent=2)
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(temp_path, self.state_path)
+            self._state_commit_pending = False
+        except Exception as exc:
+            self._state_commit_pending = True
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise BrokerPersistenceError(
+                "paper_state.json could not be durably committed; stop the paper process."
+            ) from exc
 
     def sync_engine_positions(self, engine):
         from execution_engine import Position
@@ -169,12 +203,13 @@ class MockUSBroker:
             )
 
     def save_engine_positions(self, engine):
+        new_holdings = {}
         for ticker, pos in engine.positions.items():
-            self.holdings[ticker] = {
+            new_holdings[ticker] = {
                 "shares": round(float(pos.shares), 4),
                 "avg_price": round(float(pos.avg_price), 4),
-                "pivot_price": pos.pivot_price,
-                "stop_price": pos.stop_price,
+                "pivot_price": float(pos.pivot_price),
+                "stop_price": float(pos.stop_price),
                 "entry_date": (pos.entry_date.isoformat() if hasattr(pos.entry_date, "isoformat") else str(pos.entry_date)),
                 "days_held": pos.days_held,
                 "tranche": pos.tranche,
@@ -185,10 +220,11 @@ class MockUSBroker:
                 "eight_week_hold": bool(getattr(pos, "eight_week_hold", False)),
                 "last_counted_date": getattr(pos, "last_counted_date", ""),
             }
-        for ticker in list(self.holdings.keys()):
-            if ticker not in engine.positions:
-                del self.holdings[ticker]
+        if not self._state_commit_pending and new_holdings == self.holdings:
+            return False
+        self.holdings = new_holdings
         self._save_state()
+        return True
 
     def update_price(self, ticker: str, price: float):
         if price > 0:
@@ -205,6 +241,7 @@ class MockUSBroker:
         self, ticker: str, shares: float, reason: str = "", price: float = None,
         decision_id: str = "", client_order_id: str = "", fill_id: str = "",
         run_id: str = "", scan_id: str = "",
+        defer_state_save: bool = False,
     ) -> float:
         ref_px = price or self.last_prices.get(ticker)
         shares = round(float(shares), 4)
@@ -239,7 +276,9 @@ class MockUSBroker:
         kst_str = datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S")
         et_str = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
-        self._append_trade_row({
+        self._state_commit_pending = True
+        try:
+            self._append_trade_row({
             "kst_time": kst_str, "et_time": et_str, "action": "BUY",
             "ticker": ticker, "shares": shares,
             "fill_price_usd": round(fill_price, 2), "amount_usd": round(cost, 2),
@@ -249,8 +288,12 @@ class MockUSBroker:
             "decision_id": decision_id, "client_order_id": client_order_id,
             "fill_id": fill_id, "run_id": run_id, "scan_id": scan_id,
         })
-
-        self._save_state()
+        except Exception as exc:
+            raise BrokerPersistenceError(
+                "paper_trades.csv append failed or is uncertain; stop the paper process."
+            ) from exc
+        if not defer_state_save:
+            self._save_state()
         print(f"[가상 매수 체결 | {kst_str}] {ticker} {shares:.4f}주 @ ${fill_price:,.2f} (${cost:,.2f}) | 사유: {reason}")
         return fill_price
 
@@ -258,6 +301,7 @@ class MockUSBroker:
         self, ticker: str, shares: float, reason: str = "", price: float = None,
         decision_id: str = "", client_order_id: str = "", fill_id: str = "",
         run_id: str = "", scan_id: str = "",
+        defer_state_save: bool = False,
     ) -> float:
         if ticker not in self.holdings or shares <= 0:
             return 0.0
@@ -280,7 +324,9 @@ class MockUSBroker:
         kst_str = datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S")
         et_str = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
-        self._append_trade_row({
+        self._state_commit_pending = True
+        try:
+            self._append_trade_row({
             "kst_time": kst_str, "et_time": et_str, "action": "SELL",
             "ticker": ticker, "shares": sell_qty,
             "fill_price_usd": round(fill_price, 2), "amount_usd": round(proceeds, 2),
@@ -290,8 +336,12 @@ class MockUSBroker:
             "decision_id": decision_id, "client_order_id": client_order_id,
             "fill_id": fill_id, "run_id": run_id, "scan_id": scan_id,
         })
-
-        self._save_state()
+        except Exception as exc:
+            raise BrokerPersistenceError(
+                "paper_trades.csv append failed or is uncertain; stop the paper process."
+            ) from exc
+        if not defer_state_save:
+            self._save_state()
         print(
             f"[가상 매도 체결 | {kst_str}] {ticker} {sell_qty:.4f}주 @ ${fill_price:,.2f} | "
             f"손익: ${pnl_usd:+,.2f} ({pnl_pct:+.2f}%) | 사유: {reason}"

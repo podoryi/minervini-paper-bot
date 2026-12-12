@@ -17,4 +17,4 @@ jobs:
       - name: Compile modified strategy modules
         run: python -m py_compile decision_audit.py broker_api.py screener.py execution_engine.py main.py
       - name: Run logger and paper broker audit tests
-        run: python -m unittest discover -s tests -p "test_*audit*.py" -v
+        run: python -m unittest discover -s tests -p "test_*.py" -v

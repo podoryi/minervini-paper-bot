@@ -11,6 +11,7 @@ from config import TradingConfig
 from screener import ScreenerSignal
 from risk_manager import RiskManager
 from decision_audit import DecisionAuditLogger
+from broker_api import BrokerPersistenceError
 
 def calc_composite_score(rs3m: float, rvol: float, rng_ratio: float) -> float:
     """V5.3_G-14_50MA_COMP_H08_P80 복합 주도주 스코어 (100:10:60)"""
@@ -232,6 +233,7 @@ class ExecutionEngine:
             ticker, shares, reason=reason, price=price,
             decision_id=decision_id, client_order_id=client_order_id,
             fill_id=fill_id, run_id=run_id, scan_id=scan_id,
+            defer_state_save=True,
         )
 
         after_shares = None
@@ -291,6 +293,7 @@ class ExecutionEngine:
             ticker, shares, reason=reason, price=price,
             decision_id=decision_id, client_order_id=client_order_id,
             fill_id=fill_id, run_id=run_id, scan_id=scan_id,
+            defer_state_save=True,
         )
 
         after_shares = None
@@ -526,7 +529,26 @@ class ExecutionEngine:
         if pos.stop_price < be_lock:
             pos.stop_price = be_lock
 
-    def on_intraday_tick(
+    def _commit_engine_state(self):
+        if hasattr(self.broker, "save_engine_positions"):
+            self.broker.save_engine_positions(self)
+
+    def on_intraday_tick(self, *args, **kwargs):
+        try:
+            result = self._on_intraday_tick_impl(*args, **kwargs)
+        except BrokerPersistenceError:
+            raise
+        except Exception as exc:
+            if getattr(self.broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "strategy processing failed after a paper fill but before its state commit."
+                ) from exc
+            self._commit_engine_state()
+            raise
+        self._commit_engine_state()
+        return result
+
+    def _on_intraday_tick_impl(
         self,
         ticker: str,
         current_price: float,
@@ -555,7 +577,9 @@ class ExecutionEngine:
             if current_price <= pos.stop_price:
                 cause = "본절잠금" if pos.be_armed else "손절"
                 reason = self._build_exit_reason(pos, cause)
-                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
+                if not fill_price or fill_price <= 0:
+                    return
                 if current_price <= pos.avg_price:
                     self.risk_mgr.record_stop_out(ticker, now)
                 del self.positions[ticker]
@@ -640,7 +664,9 @@ class ExecutionEngine:
             # [V5.0_RAW] 장중 SPY 20MA 이탈(BEAR) 동기화: 비레거시 1R 미달 포지션 즉시 SGOV 대피
             eff_regime_tick = resolve_effective_v50_regime(getattr(self.cfg, 'market_regime', 'BEAR'), is_exit_check=True)
             if eff_regime_tick == 'BEAR' and not getattr(pos, 'is_legacy_v41', False) and not pos.be_armed:
-                self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
                 return
 
             # 3) [V5.3_G] +10.0% 도달 시 조기 매도 없이 본절(+0.3%) 잠금 + TIER_1 전용 +50% 피라미딩
@@ -668,8 +694,9 @@ class ExecutionEngine:
             vol_ratio = (projected_vol / vol_sma50) if vol_sma50 > 0 else 1.0
             if gain_pct >= 0.25 and vol_ratio >= 2.5 and current_price > prev_high5:
                 reason = self._build_exit_reason(pos, "클라이맥스(급등)")
-                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
-                del self.positions[ticker]
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
             return
 
         # ================= [B] 감시 종목 피벗 포인트 돌파 진입 =================
@@ -847,6 +874,7 @@ class ExecutionEngine:
                 ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}",
                 decision_id=decision_id, client_order_id=client_order_id,
                 fill_id=fill_id, run_id=run_id, scan_id=scan_id,
+                defer_state_save=True,
             )
             if not (fill_price > 0):
                 self.audit_logger.record(
@@ -920,6 +948,21 @@ class ExecutionEngine:
             del self.watchlist[ticker]
 
     def on_market_close_check(self, ticker: str, daily_df: pd.DataFrame, now: datetime):
+        try:
+            result = self._on_market_close_check_impl(ticker, daily_df, now)
+        except BrokerPersistenceError:
+            raise
+        except Exception as exc:
+            if getattr(self.broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "closing-check processing failed after a paper fill but before its state commit."
+                ) from exc
+            self._commit_engine_state()
+            raise
+        self._commit_engine_state()
+        return result
+
+    def _on_market_close_check_impl(self, ticker: str, daily_df: pd.DataFrame, now: datetime):
         if ticker == 'SGOV':
             return
         if ticker not in self.positions or len(daily_df) < 25:
@@ -963,14 +1006,16 @@ class ExecutionEngine:
         if gain_pct >= 0.15:
             if pos.days_held >= 15 and sma50 > 0 and c_px < sma50:
                 reason = self._build_exit_reason(pos, "50일선추세이탈(+15%이상)")
-                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
-                del self.positions[ticker]
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
                 return
         else:
             if pos.days_held >= 5 and low20_px > 0 and c_px < low20_px:
                 reason = self._build_exit_reason(pos, "터틀20일저점이탈")
-                self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
-                del self.positions[ticker]
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason=reason, now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
                 return
 
         # [V5.3_G] 3. 시장 국면 조건부 방어 청산
@@ -978,10 +1023,12 @@ class ExecutionEngine:
         #   - SPY < 50MA (본격 하락장): 본절 확보(be_armed) 주도주도 개별 20MA 종가 이탈 시 수익 보존 청산
         if eff_regime_eod == 'BEAR' and not getattr(pos, 'is_legacy_v41', False):
             if not pos.be_armed:
-                self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
-                del self.positions[ticker]
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason='BEAR_HARD_SGOV_EVAC', now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
                 return
             if _is_spy_below_50ma_v53(default_bear=False) and sma20 > 0 and c_px < sma20:
-                self._audit_sell_market(ticker, pos.shares, reason='SPY_BELOW_50MA_BE_20MA_EXIT', now=now)
-                del self.positions[ticker]
+                fill_price = self._audit_sell_market(ticker, pos.shares, reason='SPY_BELOW_50MA_BE_20MA_EXIT', now=now)
+                if fill_price and fill_price > 0:
+                    del self.positions[ticker]
                 return

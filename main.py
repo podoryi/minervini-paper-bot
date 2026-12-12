@@ -53,7 +53,8 @@ from config import TradingConfig
 from screener import MinerviniScreener
 from risk_manager import RiskManager
 from execution_engine import ExecutionEngine
-from broker_api import MockUSBroker
+from broker_api import MockUSBroker, BrokerPersistenceError
+from startup_guard import acquire_instance_lock, verify_startup_state, StartupStateError
 
 CACHE_DIR = "data_cache"
 US_TZ = ZoneInfo("America/New_York")
@@ -732,7 +733,13 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
                 sec = getattr(sig_obj, "sector", "Unknown") if sig_obj else "Unknown"
                 if sec != "Unknown":
                     sector_counts[sec] = sector_counts.get(sec, 0) + 1
+        except BrokerPersistenceError:
+            raise
         except Exception as _e:
+            if getattr(broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "intraday monitor caught an error while a paper trade state commit was pending."
+                ) from _e
             audit = getattr(engine, "audit_logger", None)
             if audit and ticker in engine.watchlist:
                 audit.record(
@@ -783,7 +790,13 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
 
                     broker.update_price(ticker, float(df["Close"].iloc[-1]))
                     engine.on_market_close_check(ticker, df, us_now)
-                except Exception:
+                except BrokerPersistenceError:
+                    raise
+                except Exception as exc:
+                    if getattr(broker, "_state_commit_pending", False):
+                        raise BrokerPersistenceError(
+                            "closing check failed while a paper trade state commit was pending."
+                        ) from exc
                     continue
 
     broker.save_engine_positions(engine)
@@ -830,6 +843,19 @@ def _enable_windows_keep_awake() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        _instance_lock_handle = acquire_instance_lock("paper_logs/bot.lock")
+        verify_startup_state(
+            trades_path="paper_logs/paper_trades.csv",
+            state_path="paper_logs/paper_state.json",
+        )
+    except StartupStateError as exc:
+        print(f"[PAPER 시작 차단] {exc}")
+        raise SystemExit(2)
+    except RuntimeError as exc:
+        print(f"[PAPER 중복 실행 차단] {exc}")
+        raise SystemExit(3)
+
     _enable_windows_keep_awake()
     cfg = TradingConfig()
     broker = MockUSBroker(initial_cash=INITIAL_CASH_USD)
