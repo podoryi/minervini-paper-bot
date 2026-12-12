@@ -211,6 +211,54 @@ class ExecutionEngine:
         filtered.sort(key=self._signal_composite_score, reverse=True)
         self.watchlist = {s.ticker: s for s in filtered}
 
+    def _audit_buy_market(self, ticker: str, shares: float, reason: str = "",
+                          price: float | None = None, now: datetime | None = None):
+        """Call the existing paper broker unchanged and append an add-on fill event."""
+        before_shares = None
+        try:
+            before_shares = float(
+                getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
+            )
+        except Exception:
+            pass
+
+        result = self.broker.buy_market(
+            ticker, shares, reason=reason, price=price
+        )
+
+        after_shares = None
+        actual_bought = None
+        try:
+            after_shares = float(
+                getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
+            )
+            if before_shares is not None:
+                actual_bought = max(0.0, after_shares - before_shares)
+        except Exception:
+            pass
+
+        self.audit_logger.record(
+            stage="ADD_EXECUTION",
+            event="ADD_ORDER_FILLED" if result and result > 0 else "ADD_ORDER_NOT_FILLED",
+            outcome="FILLED" if result and result > 0 else "NOT_FILLED",
+            ticker=ticker,
+            reason_code=str(reason or "ADD_ORDER"),
+            reason_detail=(
+                f"requested_shares={shares}; actual_bought_shares={actual_bought}; "
+                f"broker_fill_price={result}; new_broker_shares={after_shares}"
+            ),
+            now=now,
+            market_regime=getattr(self.cfg, "market_regime", ""),
+            current_price=price,
+            cash_usd=getattr(self.broker, "cash", None),
+            open_positions_count=len(self.positions),
+            strategy_source="execution_engine",
+            target_shares=shares,
+            filled_shares=actual_bought,
+            fill_price_usd=result if result and result > 0 else None,
+        )
+        return result
+
     def _audit_sell_market(self, ticker: str, shares: float, reason: str = "",
                            price: float | None = None, now: datetime | None = None):
         """Call the existing paper broker unchanged and append an execution audit event."""
@@ -428,7 +476,7 @@ class ExecutionEngine:
         if is_tier1 and (not already_pyr) and str(eff_regime).upper() != "BEAR" and rem_shares > 0 and avail_cash >= add_usd > 0:
             pyr_shares = round(add_usd / exec_price, 6)
             if pyr_shares > 0 and hasattr(self, "broker") and hasattr(self.broker, "buy_market"):
-                self.broker.buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_80PCT")
+                self._audit_buy_market(ticker, pyr_shares, reason="PYRAMID_10PCT_TIER1_80PCT")
                 pyr_cost = add_usd
                 tot_rem = rem_shares + pyr_shares
                 blended_avg = ((rem_shares * orig_avg) + pyr_cost) / tot_rem
@@ -509,7 +557,7 @@ class ExecutionEngine:
                     if not _oh_ok:
                         print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
                         return None
-                    fill_price = self.broker.buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT")
+                    fill_price = self._audit_buy_market(ticker, add_qty, reason="PYRAMID_CONFIRM_100PCT", now=now)
                     if fill_price > 0:
                         total_cost = (pos.avg_price * pos.shares) + (fill_price * add_qty)
                         pos.shares = round(pos.shares + add_qty, 4)
