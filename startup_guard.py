@@ -6,7 +6,7 @@ import json
 import math
 import os
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +112,17 @@ def verify_startup_state(
     state_holdings = state["holdings"]
     if initial_cash < 0 or state_cash < -0.03 or not isinstance(state_holdings, dict):
         raise StartupStateError("Initial cash, current cash or holdings structure is invalid.")
+
+    last_prices = state.get("last_prices", {})
+    if not isinstance(last_prices, dict):
+        raise StartupStateError("paper_state.json last_prices must be an object.")
+    for raw_ticker, raw_price in last_prices.items():
+        ticker = str(raw_ticker).strip().upper()
+        if not ticker or isinstance(raw_price, bool) or not isinstance(raw_price, (int, float)):
+            raise StartupStateError(f"Last price for {ticker or '<blank>'} must be a numeric value.")
+        price_value = _number(raw_price, f"last_prices.{ticker}")
+        if price_value <= 0:
+            raise StartupStateError(f"Last price for {ticker} must be positive.")
 
     try:
         with trades_file.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -228,8 +239,26 @@ def verify_startup_state(
         if not holding.get("entry_date"):
             raise StartupStateError(f"Holding {ticker} is missing entry_date.")
         _timestamp(holding["entry_date"], f"{ticker}.entry_date")
-        if "partial_sold" in holding and not isinstance(holding["partial_sold"], bool):
-            raise StartupStateError(f"Holding {ticker}.partial_sold must be boolean.")
+        days_held = _number(holding.get("days_held", 0), f"{ticker}.days_held")
+        tranche = _number(holding.get("tranche", 1), f"{ticker}.tranche")
+        highest_price = _number(holding.get("highest_price", average), f"{ticker}.highest_price")
+        if days_held < 0 or not days_held.is_integer():
+            raise StartupStateError(f"Holding {ticker}.days_held must be a non-negative integer.")
+        if tranche not in {1.0, 2.0}:
+            raise StartupStateError(f"Holding {ticker}.tranche must be 1 or 2.")
+        if highest_price <= 0:
+            raise StartupStateError(f"Holding {ticker}.highest_price must be positive.")
+        for flag in ("partial_sold", "is_legacy_v41", "be_armed", "eight_week_hold"):
+            if flag in holding and not isinstance(holding[flag], bool):
+                raise StartupStateError(f"Holding {ticker}.{flag} must be boolean.")
+        last_counted_date = holding.get("last_counted_date", "")
+        if last_counted_date not in (None, ""):
+            try:
+                date.fromisoformat(str(last_counted_date))
+            except ValueError as exc:
+                raise StartupStateError(
+                    f"Holding {ticker}.last_counted_date must be an ISO date."
+                ) from exc
 
         ledger = positions[ticker]
         if abs(shares - ledger["shares"]) > 0.0002:
