@@ -147,7 +147,7 @@ class DecisionAuditLogger:
                 "last_error_utc": self._last_error_utc,
                 "updated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             })
-            payload = {"schema_version": "1.0", "runs": runs[-100:]}
+            payload = {"schema_version": "1.0", "runs": runs}
             temp_path = None
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=str(self.health_path.resolve().parent),
