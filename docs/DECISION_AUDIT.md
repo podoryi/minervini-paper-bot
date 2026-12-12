@@ -46,19 +46,33 @@ New execution events use a three-level identifier chain:
 - `fill_id`: the individual paper fill row.
 
 The same identifiers are written to the execution event and to the
-`paper_trades.csv` row. Audit event schema version is `1.1`. Realized
-entry fills are not deduplicated by ticker/reason; each accepted fill receives
-its own event and `fill_id`, so same-day stop-and-re-entry activity remains
+`paper_trades.csv` row. Audit event schema version is `1.2`. Each event also
+carries a UTC timestamp, process `run_id`, and active screening `scan_id`.
+Realized entry fills are not deduplicated by ticker/reason; each accepted fill
+receives its own event and `fill_id`, so same-day stop-and-re-entry remains
 observable.
 
+A screening cycle begins with `SCREENING_RUN_STARTED` before universe
+loading and finishes with `SCREENING_RUN_COMPLETED` after screening events and
+the watchlist snapshot are recorded. The `scan_id` remains active after the
+completion marker and is attached to subsequent intraday decisions and fills
+until the next screening cycle starts. Each process has a separate `run_id`.
+
+The CLV report treats a cycle window as:
+`[SCREENING_RUN_STARTED, next SCREENING_RUN_STARTED)` in UTC. The completion
+event is separately required as evidence that the scan setup completed; it does
+not end the cycle. This allows an intraday re-screen on the same ET date to start
+a new audit window without mixing earlier fills into the new cycle. The ET
+`session_date_et` remains separate from the UTC event timestamp.
+
 On first startup with an existing legacy `paper_trades.csv`, the broker
-atomically extends its header with the three ID columns. Historical rows are
+atomically extends its header with the ID, process-run, and scan-cycle columns. Historical rows are
 preserved and receive blank IDs; new rows are appended by column name so
 existing extra columns are not shifted. If the old file cannot be read or
 atomically replaced, initialization fails rather than writing misaligned rows.
 
 The `decision_audit.csv` event logger also atomically migrates legacy headers
-to schema `1.1`, preserving historical schema-`1.0` rows with blank ID values.
+to schema `1.2`, preserving historical schema-`1.0` rows with blank ID values.
 If that migration cannot be completed, the logger fails open without appending
 misaligned rows or interrupting the trading strategy. The CLV report distinguishes
 these historical rows and retains composite matching only for legacy records.
@@ -68,9 +82,9 @@ The current `MockUSBroker` emits one trade row for each successful
 multiple `fill_id` rows under one `client_order_id`, but the current mock
 broker does not simulate partial fills itself.
 
-Older schema `1.0` rows without IDs may use the legacy composite matcher in
-CLV. New schema `1.1` fill events require all three IDs; they are never
-silently downgraded to composite matching.
+Historical schema `1.0` and `1.1` rows retain legacy compatibility in CLV.
+New schema `1.2` fill events require decision, order, fill, run, and scan IDs;
+they are never silently downgraded to composite matching.
 
 ## Important configuration observation
 
