@@ -43,8 +43,10 @@ class DecisionAuditLoggerTests(unittest.TestCase):
             rows = list(reader)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["ticker"], "ABC")
-        self.assertEqual(rows[0]["schema_version"], "1.2")
+        self.assertEqual(rows[0]["schema_version"], "1.3")
         self.assertEqual(rows[0]["event_time_utc"], "2026-12-12T14:30:00+00:00")
+        self.assertEqual(rows[0]["seq_no"], "1")
+        self.assertEqual(rows[0]["dropped_since_last_ok"], "0")
         self.assertEqual(rows[0]["market_regime"], "")
         self.assertEqual(rows[0]["current_price"], "20.5")
         self.assertEqual(rows[0]["run_id"], "test-run")
@@ -184,7 +186,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
         ))
         rows = self.rows()
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[1]["schema_version"], "1.2")
+        self.assertEqual(rows[1]["schema_version"], "1.3")
         self.assertEqual(rows[1]["fill_id"], "f1")
 
     def test_unmigratable_event_csv_fails_open_without_corrupting_file(self):
@@ -196,6 +198,37 @@ class DecisionAuditLoggerTests(unittest.TestCase):
             stage="TEST", event="TEST_EVENT", outcome="INFO",
         ))
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
+
+    def test_failed_write_creates_sequence_gap_and_recovery_health(self):
+        self.assertTrue(self.logger.record(
+            stage="TEST", event="FIRST", outcome="INFO",
+        ))
+        bad_path = self.root / "locked_directory.csv"
+        bad_path.mkdir()
+        self.logger.path = bad_path
+        self.assertFalse(self.logger.record(
+            stage="TEST", event="FAILED_WRITE", outcome="INFO",
+        ))
+        self.assertEqual(self.logger._dropped_since_last_ok, 1)
+
+        self.logger.path = self.path
+        self.assertTrue(self.logger.record(
+            stage="TEST", event="RECOVERED_WRITE", outcome="INFO",
+        ))
+        rows = self.rows()
+        self.assertEqual([row["seq_no"] for row in rows], ["1", "3"])
+        self.assertEqual(rows[-1]["dropped_since_last_ok"], "1")
+        self.assertEqual(rows[-1]["dropped_total"], "1")
+
+        health_path = self.path.with_name("audit_health.json")
+        with health_path.open("r", encoding="utf-8") as handle:
+            health = json.load(handle)
+        run = next(item for item in health["runs"] if item["run_id"] == "test-run")
+        self.assertEqual(run["status"], "RECOVERED_WITH_DROPS")
+        self.assertEqual(run["last_attempted_seq_no"], 3)
+        self.assertEqual(run["last_successful_seq_no"], 3)
+        self.assertEqual(run["dropped_total"], 1)
 
     def test_logging_failure_never_raises_into_strategy(self):
         blocked_path = Path(self.temp.name) / "path_is_a_file"
