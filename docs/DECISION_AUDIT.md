@@ -11,6 +11,23 @@ match the quantities actually reflected in the paper broker's holdings.
 The audit layer is diagnostic only. It does not place orders, change position
 sizes, change stops, override gates, or estimate hypothetical lost profits.
 
+## Read-only local runtime preflight
+
+Run the read-only local check from the repository root:
+
+```powershell
+python .\paper_health_check.py --heartbeat-timeout-seconds 300
+```
+
+It reads (and never repairs or rewrites) `paper_trades.csv`,
+`paper_state.json`, and `process_health.json`. It validates the account
+ledger using `startup_guard.py`, then checks the newest process run:
+`HEALTHY_RUNNING` / `HEALTHY_STOPPED` return 0, an account inconsistency
+returns 1, stale/failed/invalid process health returns 2, and missing
+process-health telemetry returns 3. Add `--json` for the full machine-readable
+report, or pass explicit `--trades`, `--state`, and `--process-health`
+paths to inspect another PAPER directory.
+
 ## Independent PAPER process health
 
 The runtime writes `paper_logs/process_health.json` independently of
