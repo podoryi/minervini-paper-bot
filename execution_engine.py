@@ -227,10 +227,11 @@ class ExecutionEngine:
         client_order_id = uuid.uuid4().hex
         fill_id = uuid.uuid4().hex
         scan_id = getattr(self.audit_logger, "current_scan_id", "")
+        run_id = self.audit_logger.run_id
         result = self.broker.buy_market(
             ticker, shares, reason=reason, price=price,
             decision_id=decision_id, client_order_id=client_order_id,
-            fill_id=fill_id, scan_id=scan_id,
+            fill_id=fill_id, run_id=run_id, scan_id=scan_id,
         )
 
         after_shares = None
@@ -285,6 +286,7 @@ class ExecutionEngine:
         client_order_id = uuid.uuid4().hex
         fill_id = uuid.uuid4().hex
         scan_id = getattr(self.audit_logger, "current_scan_id", "")
+        run_id = self.audit_logger.run_id
         result = self.broker.sell_market(
             ticker, shares, reason=reason, price=price,
             decision_id=decision_id, client_order_id=client_order_id,
@@ -840,10 +842,11 @@ class ExecutionEngine:
             client_order_id = uuid.uuid4().hex
             fill_id = uuid.uuid4().hex
             scan_id = getattr(self.audit_logger, "current_scan_id", "")
+            run_id = self.audit_logger.run_id
             fill_price = self.broker.buy_market(
                 ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}",
                 decision_id=decision_id, client_order_id=client_order_id,
-                fill_id=fill_id, scan_id=scan_id,
+                fill_id=fill_id, run_id=run_id, scan_id=scan_id,
             )
             if not (fill_price > 0):
                 self.audit_logger.record(
