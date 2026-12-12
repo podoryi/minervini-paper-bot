@@ -107,6 +107,28 @@ class PaperPersistenceSafetyTests(unittest.TestCase):
         with self.assertRaises(StartupStateError):
             verify_startup_state()
 
+    def test_startup_gate_checks_notional_with_display_rounding_tolerance(self):
+        self.broker.buy_market("ABC", 50.0, price=10.1234)
+        self.assertEqual(verify_startup_state()["status"], "PASS")
+
+        rows = self._trades()
+        rows[0]["amount_usd"] = "510.00"
+        rows[0]["cash_after_usd"] = "490.00"
+        with Path("paper_logs/paper_trades.csv").open(
+            "w", encoding="utf-8-sig", newline=""
+        ) as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerow(rows[0])
+
+        state = self._state()
+        state["cash"] = 490.0
+        Path("paper_logs/paper_state.json").write_text(
+            json.dumps(state), encoding="utf-8"
+        )
+        with self.assertRaises(StartupStateError):
+            verify_startup_state()
+
     def _run_child(self, code):
         root = str(Path(__file__).resolve().parents[1])
         env = os.environ.copy()
