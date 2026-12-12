@@ -41,6 +41,9 @@ class MockUSBroker:
         else:
             self._ensure_trade_audit_columns()
 
+        with open(self.trades_csv, "r", newline="", encoding="utf-8-sig") as trade_file:
+            self.trade_csv_fields = list(csv.reader(trade_file).__next__())
+
         if not os.path.exists(self.equity_csv):
             with open(self.equity_csv, "w", newline="", encoding="utf-8-sig") as f:
                 csv.writer(f).writerow([
@@ -100,6 +103,14 @@ class MockUSBroker:
                 except OSError:
                     pass
             raise
+
+    def _append_trade_row(self, row: dict):
+        """Append by column name so legacy/custom CSV column order stays intact."""
+        with open(self.trades_csv, "a", newline="", encoding="utf-8-sig") as handle:
+            writer = csv.DictWriter(
+                handle, fieldnames=self.trade_csv_fields, extrasaction="ignore"
+            )
+            writer.writerow(row)
 
     def _load_state(self):
         if os.path.exists(self.state_path):
@@ -227,13 +238,16 @@ class MockUSBroker:
         kst_str = datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S")
         et_str = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
-        with open(self.trades_csv, "a", newline="", encoding="utf-8-sig") as f:
-            csv.writer(f).writerow([
-                kst_str, et_str, "BUY", ticker, shares,
-                round(fill_price, 2), round(cost, 2), 0.0, 0.0,
-                round(self.cash, 2), round(tot_eq, 2), reason,
-                decision_id, client_order_id, fill_id,
-            ])
+        self._append_trade_row({
+            "kst_time": kst_str, "et_time": et_str, "action": "BUY",
+            "ticker": ticker, "shares": shares,
+            "fill_price_usd": round(fill_price, 2), "amount_usd": round(cost, 2),
+            "pnl_usd": 0.0, "pnl_pct": 0.0,
+            "cash_after_usd": round(self.cash, 2),
+            "total_equity_usd": round(tot_eq, 2), "reason": reason,
+            "decision_id": decision_id, "client_order_id": client_order_id,
+            "fill_id": fill_id,
+        })
 
         self._save_state()
         print(f"[가상 매수 체결 | {kst_str}] {ticker} {shares:.4f}주 @ ${fill_price:,.2f} (${cost:,.2f}) | 사유: {reason}")
@@ -264,13 +278,16 @@ class MockUSBroker:
         kst_str = datetime.now(KR_TZ).strftime("%Y-%m-%d %H:%M:%S")
         et_str = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
-        with open(self.trades_csv, "a", newline="", encoding="utf-8-sig") as f:
-            csv.writer(f).writerow([
-                kst_str, et_str, "SELL", ticker, sell_qty,
-                round(fill_price, 2), round(proceeds, 2), round(pnl_usd, 2), round(pnl_pct, 2),
-                round(self.cash, 2), round(tot_eq, 2), reason,
-                decision_id, client_order_id, fill_id,
-            ])
+        self._append_trade_row({
+            "kst_time": kst_str, "et_time": et_str, "action": "SELL",
+            "ticker": ticker, "shares": sell_qty,
+            "fill_price_usd": round(fill_price, 2), "amount_usd": round(proceeds, 2),
+            "pnl_usd": round(pnl_usd, 2), "pnl_pct": round(pnl_pct, 2),
+            "cash_after_usd": round(self.cash, 2),
+            "total_equity_usd": round(tot_eq, 2), "reason": reason,
+            "decision_id": decision_id, "client_order_id": client_order_id,
+            "fill_id": fill_id,
+        })
 
         self._save_state()
         print(
