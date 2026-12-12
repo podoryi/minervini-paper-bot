@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import tempfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -34,8 +35,11 @@ class MockUSBroker:
                 csv.writer(f).writerow([
                     "kst_time", "et_time", "action", "ticker", "shares",
                     "fill_price_usd", "amount_usd", "pnl_usd", "pnl_pct",
-                    "cash_after_usd", "total_equity_usd", "reason"
+                    "cash_after_usd", "total_equity_usd", "reason",
+                    "decision_id", "client_order_id", "fill_id",
                 ])
+        else:
+            self._ensure_trade_audit_columns()
 
         if not os.path.exists(self.equity_csv):
             with open(self.equity_csv, "w", newline="", encoding="utf-8-sig") as f:
@@ -51,6 +55,51 @@ class MockUSBroker:
                     "ticker", "name", "pattern", "rs_score", "close_usd", "pivot_usd",
                     "stop_usd", "contractions", "fund_summary", "note", "headline"
                 ])
+
+    def _ensure_trade_audit_columns(self):
+        """Add optional audit IDs to legacy trade CSVs without dropping old rows."""
+        required = {"kst_time", "et_time", "action", "ticker", "shares", "fill_price_usd", "reason"}
+        with open(self.trades_csv, "r", newline="", encoding="utf-8-sig") as source:
+            reader = csv.DictReader(source)
+            old_fields = list(reader.fieldnames or [])
+            if not old_fields:
+                raise ValueError("paper_trades.csv exists but has no readable header")
+            missing_core = required - set(old_fields)
+            if missing_core:
+                raise ValueError(
+                    "paper_trades.csv is missing required columns: "
+                    + ", ".join(sorted(missing_core))
+                )
+            new_fields = old_fields + [
+                field for field in ("decision_id", "client_order_id", "fill_id")
+                if field not in old_fields
+            ]
+            if new_fields == old_fields:
+                return
+            rows = list(reader)
+
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", newline="", encoding="utf-8-sig",
+                dir=os.path.dirname(os.path.abspath(self.trades_csv)),
+                prefix=".paper_trades_audit_", suffix=".tmp", delete=False,
+            ) as target:
+                temp_path = target.name
+                writer = csv.DictWriter(target, fieldnames=new_fields, extrasaction="ignore")
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow(row)
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(temp_path, self.trades_csv)
+        except Exception:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise
 
     def _load_state(self):
         if os.path.exists(self.state_path):
@@ -141,7 +190,10 @@ class MockUSBroker:
             holdings_val += float(info["shares"]) * px
         return self.cash + holdings_val
 
-    def buy_market(self, ticker: str, shares: float, reason: str = "", price: float = None) -> float:
+    def buy_market(
+        self, ticker: str, shares: float, reason: str = "", price: float = None,
+        decision_id: str = "", client_order_id: str = "", fill_id: str = "",
+    ) -> float:
         ref_px = price or self.last_prices.get(ticker)
         shares = round(float(shares), 4)
         if not ref_px or shares <= 0:
@@ -179,14 +231,18 @@ class MockUSBroker:
             csv.writer(f).writerow([
                 kst_str, et_str, "BUY", ticker, shares,
                 round(fill_price, 2), round(cost, 2), 0.0, 0.0,
-                round(self.cash, 2), round(tot_eq, 2), reason
+                round(self.cash, 2), round(tot_eq, 2), reason,
+                decision_id, client_order_id, fill_id,
             ])
 
         self._save_state()
         print(f"[가상 매수 체결 | {kst_str}] {ticker} {shares:.4f}주 @ ${fill_price:,.2f} (${cost:,.2f}) | 사유: {reason}")
         return fill_price
 
-    def sell_market(self, ticker: str, shares: float, reason: str = "", price: float = None) -> float:
+    def sell_market(
+        self, ticker: str, shares: float, reason: str = "", price: float = None,
+        decision_id: str = "", client_order_id: str = "", fill_id: str = "",
+    ) -> float:
         if ticker not in self.holdings or shares <= 0:
             return 0.0
 
@@ -212,7 +268,8 @@ class MockUSBroker:
             csv.writer(f).writerow([
                 kst_str, et_str, "SELL", ticker, sell_qty,
                 round(fill_price, 2), round(proceeds, 2), round(pnl_usd, 2), round(pnl_pct, 2),
-                round(self.cash, 2), round(tot_eq, 2), reason
+                round(self.cash, 2), round(tot_eq, 2), reason,
+                decision_id, client_order_id, fill_id,
             ])
 
         self._save_state()
