@@ -9,6 +9,7 @@ import pandas as pd
 from config import TradingConfig
 from screener import ScreenerSignal
 from risk_manager import RiskManager
+from decision_audit import DecisionAuditLogger
 
 def calc_composite_score(rs3m: float, rvol: float, rng_ratio: float) -> float:
     """V5.3_G-14_50MA_COMP_H08_P80 복합 주도주 스코어 (100:10:60)"""
@@ -194,6 +195,7 @@ class ExecutionEngine:
         self.router = HybridOrderRouter(self.broker, min_whole_fill_ratio=0.95)
         self.watchlist: Dict[str, ScreenerSignal] = {}
         self.positions: Dict[str, Position] = {}
+        self.audit_logger = DecisionAuditLogger()
 
     def _signal_composite_score(self, sig: ScreenerSignal) -> float:
         rs_raw = float(getattr(sig, "rs_3m", getattr(sig, "rs_return_3m", 0.0)) or 0.0)
@@ -508,42 +510,235 @@ class ExecutionEngine:
         if ticker in self.watchlist:
             sig = self.watchlist[ticker]
             max_buy_price = sig.pivot_price * (1 + self.cfg.max_chase_pct)
+            volume_threshold = vol_sma50 * self.cfg.min_breakout_vol_ratio
+            price_pass = sig.pivot_price < current_price <= max_buy_price
+            volume_pass = projected_vol >= volume_threshold
+            audit_context = {
+                "market_regime": getattr(self.cfg, "market_regime", ""),
+                "current_price": current_price,
+                "open_price": None,
+                "pivot_price": sig.pivot_price,
+                "max_buy_price": max_buy_price,
+                "projected_volume": projected_vol,
+                "volume_sma50": vol_sma50,
+                "volume_ratio": (projected_vol / vol_sma50) if vol_sma50 > 0 else None,
+                "sector": getattr(sig, "sector", "Unknown"),
+                "cash_usd": getattr(self.broker, "cash", None),
+                "equity_usd": equity,
+                "open_positions_count": len(self.positions),
+                "max_positions_setting": getattr(self.cfg, "max_positions", None),
+                "initial_position_pct": getattr(self.cfg, "initial_position_pct", None),
+                "strategy_source": "execution_engine.on_intraday_tick",
+            }
 
-            if (
-                sig.pivot_price < current_price <= max_buy_price
-                and projected_vol >= vol_sma50 * self.cfg.min_breakout_vol_ratio
-            ):
-                if check_v51_sector_and_earnings_guard(ticker, list(self.positions.keys()))[0] and self.risk_mgr.can_enter(ticker, now, len(self.positions)):
-                    trial_qty = self.risk_mgr.get_trial_shares(equity, current_price, sig.suggested_stop)
-                    if trial_qty > 0:
-                        ensure_cash_from_sgov(self.broker, self, required_usd=float(trial_qty) * float(current_price) * 1.005)
-                        # [V5.3_G] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
-                        _sq_ok, _sq_msg = self._check_squat_filter_v52(ticker, float(current_price), locals().get('sig', None))
-                        if not _sq_ok:
-                            print(f'[V5.3_G] {ticker} 진입 보류: {_sq_msg}')
-                            return None
-                        # [V5.3_G] 신규 매수 전 계좌 Open Heat 3.5% 상한 검증
-                        _oh_ok, _oh_msg = self._check_open_heat_gate_v52(ticker, (float(trial_qty) * float(current_price)))
-                        if not _oh_ok:
-                            print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
-                            return None
-                        fill_price = self.broker.buy_market(ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}")
-                        if fill_price > 0:
-                            sepa_stop = round(fill_price * 0.94, 4)
-                            raw_stop = float(sig.suggested_stop or 0.0)
-                            init_stop = max(raw_stop, sepa_stop) if 0 < raw_stop < fill_price else sepa_stop
-                            self.positions[ticker] = Position(
-                                ticker=ticker,
-                                shares=trial_qty,
-                                avg_price=fill_price,
-                                pivot_price=sig.pivot_price,
-                                stop_price=init_stop,
-                                entry_date=now,
-                                days_held=0,
-                                tranche=1,
-                                highest_price=fill_price,
-                            )
-                            del self.watchlist[ticker]
+            if not price_pass or not volume_pass:
+                if current_price <= sig.pivot_price:
+                    trigger_reason = "PRICE_NOT_ABOVE_PIVOT"
+                elif current_price > max_buy_price:
+                    trigger_reason = "PRICE_ABOVE_MAX_CHASE"
+                else:
+                    trigger_reason = "BREAKOUT_VOLUME_BELOW_THRESHOLD"
+                self.audit_logger.record(
+                    stage="ENTRY_TRIGGER", event="ENTRY_NOT_TRIGGERED",
+                    outcome="NOT_TRIGGERED", ticker=ticker,
+                    reason_code=trigger_reason,
+                    reason_detail=(
+                        f"price_pass={price_pass}; volume_pass={volume_pass}; "
+                        f"required_volume={volume_threshold:.4f}"
+                    ),
+                    now=now, dedupe_key=(trigger_reason,),
+                    **audit_context,
+                )
+                return None
+
+            self.audit_logger.record(
+                stage="ENTRY_TRIGGER", event="BREAKOUT_TRIGGERED",
+                outcome="TRIGGERED", ticker=ticker,
+                reason_code="PRICE_AND_VOLUME_BREAKOUT_PASSED",
+                now=now, dedupe_key=("PRICE_AND_VOLUME_BREAKOUT_PASSED",),
+                **audit_context,
+            )
+
+            guard_ok, guard_message = check_v51_sector_and_earnings_guard(
+                ticker, list(self.positions.keys())
+            )
+            if not guard_ok:
+                self.audit_logger.record(
+                    stage="ENTRY_GUARD", event="ENTRY_BLOCKED", outcome="BLOCKED",
+                    ticker=ticker, reason_code="SECTOR_OR_EARNINGS_GUARD_BLOCKED",
+                    reason_detail=str(guard_message), now=now,
+                    dedupe_key=("SECTOR_OR_EARNINGS_GUARD_BLOCKED", str(guard_message)),
+                    **audit_context,
+                )
+                return None
+
+            risk_ok = self.risk_mgr.can_enter(ticker, now, len(self.positions))
+            if not risk_ok:
+                stop_out_day = getattr(self.risk_mgr, "stop_out_dates", {}).get(ticker)
+                if len(self.positions) >= self.cfg.max_positions:
+                    risk_reason = "MAX_POSITIONS_REACHED"
+                elif stop_out_day is not None:
+                    risk_reason = "REENTRY_COOLDOWN_ACTIVE"
+                else:
+                    risk_reason = "RISK_MANAGER_REJECTED"
+                self.audit_logger.record(
+                    stage="ENTRY_GUARD", event="ENTRY_BLOCKED", outcome="BLOCKED",
+                    ticker=ticker, reason_code=risk_reason,
+                    reason_detail=(
+                        f"open_positions={len(self.positions)}; "
+                        f"cfg.max_positions={getattr(self.cfg, 'max_positions', None)}; "
+                        f"stop_out_date={stop_out_day}"
+                    ),
+                    now=now, dedupe_key=(risk_reason,),
+                    **audit_context,
+                )
+                return None
+
+            trial_qty = self.risk_mgr.get_trial_shares(
+                equity, current_price, sig.suggested_stop
+            )
+            if trial_qty <= 0:
+                self.audit_logger.record(
+                    stage="ENTRY_SIZING", event="ENTRY_BLOCKED", outcome="BLOCKED",
+                    ticker=ticker, reason_code="ZERO_OR_INVALID_TRIAL_QUANTITY",
+                    reason_detail=(
+                        f"equity={equity}; price={current_price}; "
+                        f"stop={sig.suggested_stop}; initial_position_pct="
+                        f"{getattr(self.cfg, 'initial_position_pct', None)}"
+                    ),
+                    now=now, dedupe_key=("ZERO_OR_INVALID_TRIAL_QUANTITY",),
+                    **audit_context,
+                )
+                return None
+
+            cash_before_unpark = float(getattr(self.broker, "cash", 0.0) or 0.0)
+            required_cash = float(trial_qty) * float(current_price) * 1.005
+            ensure_cash_from_sgov(
+                self.broker, self, required_usd=required_cash
+            )
+            cash_after_unpark = float(getattr(self.broker, "cash", 0.0) or 0.0)
+            audit_context.update({
+                "target_shares": trial_qty,
+                "cash_usd": cash_after_unpark,
+            })
+            self.audit_logger.record(
+                stage="ENTRY_FUNDING", event="CASH_CHECK_COMPLETED",
+                outcome="PASS" if cash_after_unpark >= required_cash else "WARN",
+                ticker=ticker,
+                reason_code="SGOV_UNPARK_ATTEMPTED" if cash_after_unpark > cash_before_unpark else "CASH_ALREADY_AVAILABLE",
+                reason_detail=(
+                    f"cash_before={cash_before_unpark:.4f}; "
+                    f"cash_after={cash_after_unpark:.4f}; required={required_cash:.4f}"
+                ),
+                now=now,
+                dedupe_key=("CASH_CHECK_COMPLETED",),
+                **audit_context,
+            )
+
+            # [V5.3_G] 장중 고점 추격(Squat) 방지 필터 검증 (CLV >= 0.50)
+            _sq_ok, _sq_msg = self._check_squat_filter_v52(
+                ticker, float(current_price), sig
+            )
+            if not _sq_ok:
+                self.audit_logger.record(
+                    stage="ENTRY_GUARD", event="ENTRY_BLOCKED", outcome="BLOCKED",
+                    ticker=ticker, reason_code="SQUAT_FILTER_BLOCKED",
+                    reason_detail=str(_sq_msg), now=now,
+                    dedupe_key=("SQUAT_FILTER_BLOCKED", str(_sq_msg)),
+                    **audit_context,
+                )
+                print(f'[V5.3_G] {ticker} 진입 보류: {_sq_msg}')
+                return None
+
+            # [V5.3_G] 신규 매수 전 계좌 Open Heat 3.5% 상한 검증
+            _oh_ok, _oh_msg = self._check_open_heat_gate_v52(
+                ticker, (float(trial_qty) * float(current_price))
+            )
+            if not _oh_ok:
+                self.audit_logger.record(
+                    stage="ENTRY_GUARD", event="ENTRY_BLOCKED", outcome="BLOCKED",
+                    ticker=ticker, reason_code="OPEN_HEAT_LIMIT_BLOCKED",
+                    reason_detail=str(_oh_msg), now=now,
+                    dedupe_key=("OPEN_HEAT_LIMIT_BLOCKED", str(_oh_msg)),
+                    **audit_context,
+                )
+                print(f'[V5.3_G] {ticker} 진입 보류: {_oh_msg}')
+                return None
+
+            broker_holdings = getattr(self.broker, "holdings", {})
+            old_broker_shares = 0.0
+            try:
+                old_broker_shares = float(broker_holdings.get(ticker, {}).get("shares", 0.0))
+            except Exception:
+                old_broker_shares = 0.0
+
+            fill_price = self.broker.buy_market(
+                ticker, trial_qty, reason=f"PIVOT_TRIAL_{sig.pattern_type}"
+            )
+            if fill_price <= 0:
+                self.audit_logger.record(
+                    stage="ENTRY_EXECUTION", event="ENTRY_ORDER_NOT_FILLED",
+                    outcome="BLOCKED", ticker=ticker,
+                    reason_code="BROKER_RETURNED_NO_FILL",
+                    reason_detail=f"requested_shares={trial_qty}; fill_price={fill_price}",
+                    now=now, dedupe_key=("BROKER_RETURNED_NO_FILL",),
+                    **audit_context,
+                )
+                return None
+
+            actual_broker_shares = None
+            try:
+                actual_broker_shares = float(
+                    getattr(self.broker, "holdings", {}).get(ticker, {}).get("shares", 0.0)
+                ) - old_broker_shares
+            except Exception:
+                pass
+
+            self.audit_logger.record(
+                stage="ENTRY_EXECUTION", event="ENTRY_ORDER_FILLED",
+                outcome="FILLED", ticker=ticker,
+                reason_code="PAPER_BROKER_BUY_FILLED",
+                reason_detail=(
+                    f"requested_shares={trial_qty}; actual_broker_shares={actual_broker_shares}; "
+                    f"fill_price={fill_price}"
+                ),
+                now=now, dedupe_key=("PAPER_BROKER_BUY_FILLED",),
+                filled_shares=actual_broker_shares,
+                fill_price_usd=fill_price,
+                **audit_context,
+            )
+            if actual_broker_shares is not None and abs(actual_broker_shares - trial_qty) > 0.0001:
+                self.audit_logger.record(
+                    stage="ENTRY_RECONCILIATION", event="BROKER_ENGINE_QUANTITY_MISMATCH",
+                    outcome="WARN", ticker=ticker,
+                    reason_code="BROKER_FILLED_QUANTITY_DIFFERS_FROM_REQUEST",
+                    reason_detail=(
+                        f"requested={trial_qty}; broker_position_delta={actual_broker_shares}; "
+                        "The existing engine position-size behavior was not modified."
+                    ),
+                    now=now, dedupe_key=("BROKER_FILLED_QUANTITY_DIFFERS_FROM_REQUEST",),
+                    filled_shares=actual_broker_shares,
+                    fill_price_usd=fill_price,
+                    **audit_context,
+                )
+
+            sepa_stop = round(fill_price * 0.94, 4)
+            raw_stop = float(sig.suggested_stop or 0.0)
+            init_stop = max(raw_stop, sepa_stop) if 0 < raw_stop < fill_price else sepa_stop
+            # Keep existing strategy behavior unchanged. The audit records any
+            # difference between requested and broker-filled size above.
+            self.positions[ticker] = Position(
+                ticker=ticker,
+                shares=trial_qty,
+                avg_price=fill_price,
+                pivot_price=sig.pivot_price,
+                stop_price=init_stop,
+                entry_date=now,
+                days_held=0,
+                tranche=1,
+                highest_price=fill_price,
+            )
+            del self.watchlist[ticker]
 
     def on_market_close_check(self, ticker: str, daily_df: pd.DataFrame, now: datetime):
         if ticker == 'SGOV':
