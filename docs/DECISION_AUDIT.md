@@ -11,6 +11,21 @@ match the quantities actually reflected in the paper broker's holdings.
 The audit layer is diagnostic only. It does not place orders, change position
 sizes, change stops, override gates, or estimate hypothetical lost profits.
 
+## Independent PAPER process health
+
+The runtime writes `paper_logs/process_health.json` independently of
+`decision_audit.csv`. It starts with the same `run_id` as the execution
+audit, refreshes a heartbeat at most every 30 seconds (including within
+intraday/closing ticker loops), and records explicit `STOPPED` or `FAILED`
+states on graceful shutdown or an unhandled exception.
+
+The sidecar remains local and is excluded from Git. A forced termination or
+a blocked main loop leaves the last state as `RUNNING`; CLV marks it
+`STALE_HEARTBEAT` after 300 seconds without an update. A stale heartbeat
+means the process stopped reporting; it does not alone prove whether the
+process exited or is blocked. Health-file write failures are fail-open and
+cannot alter strategy decisions.
+
 ## Runtime output
 
 The logger appends to:
