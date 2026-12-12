@@ -305,6 +305,7 @@ class DecisionAuditLoggerTests(unittest.TestCase):
 
     def test_health_sidecar_retains_history_beyond_one_hundred_runs(self):
         health_path = self.path.with_name("audit_health.json")
+        health_path.parent.mkdir(parents=True, exist_ok=True)
         prior_runs = [
             {
                 "run_id": f"historical-run-{index:03d}",
