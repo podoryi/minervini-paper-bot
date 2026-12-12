@@ -190,7 +190,8 @@ class DecisionAuditLogger:
             key = None
             if dedupe_key is not None:
                 key = tuple(str(x) for x in (
-                    timestamp_et.date().isoformat(), stage, ticker, *dedupe_key
+                    timestamp_et.date().isoformat(), self.current_scan_id,
+                    stage, ticker, *dedupe_key
                 ))
 
             with self._lock:
