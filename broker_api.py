@@ -159,7 +159,7 @@ class MockUSBroker:
             with tempfile.NamedTemporaryFile(
                 mode="w",
                 encoding="utf-8",
-                newline="\\n",
+                newline="\n",
                 dir=state_dir,
                 prefix=".paper_state_",
                 suffix=".tmp",
