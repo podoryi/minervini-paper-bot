@@ -1,4 +1,6 @@
 from v50_strategy_core import determine_v50_spy_regime, auto_park_sgov_if_bear, should_defer_sgov_parking, get_v51_effective_slot_pct
+from decision_audit import DecisionAuditLogger
+import uuid
 
 def _load_local_dotenv() -> None:
     import os as _os
@@ -51,7 +53,9 @@ from config import TradingConfig
 from screener import MinerviniScreener
 from risk_manager import RiskManager
 from execution_engine import ExecutionEngine
-from broker_api import MockUSBroker
+from broker_api import MockUSBroker, BrokerPersistenceError
+from startup_guard import acquire_instance_lock, verify_startup_state, StartupStateError
+from process_health import ProcessHealthMonitor
 
 CACHE_DIR = "data_cache"
 US_TZ = ZoneInfo("America/New_York")
@@ -413,12 +417,32 @@ def run_daily_screening(
     us_now = datetime.now(US_TZ).strftime("%Y-%m-%d %H:%M:%S")
     print(f"\n[KST {kr_now} | ET {us_now}] 미국장 4대 원칙 + 정량대용지표 주도주 스크리닝 시작...")
 
+    audit = getattr(engine, "audit_logger", None)
+    if audit is None:
+        audit = DecisionAuditLogger()
+        engine.audit_logger = audit
+    scan_id = uuid.uuid4().hex
+    audit.set_scan_id(scan_id)
+    scan_started_at = datetime.now(US_TZ)
+    audit.record(
+        stage="SCREEN_CONTEXT", event="SCREENING_RUN_STARTED", outcome="STARTED",
+        reason_code="DAILY_SCREENING_STARTED",
+        reason_detail="Universe data loading and screening cycle started.",
+        market_regime=getattr(screener.cfg, "market_regime", ""),
+        now=scan_started_at,
+    )
+
     _pinned_tkrs = _load_core_leader_tickers()
     _all_tickers = list(dict.fromkeys(list(tickers) + _pinned_tkrs))
     _force_keep = list(dict.fromkeys(list(engine.positions.keys()) + _pinned_tkrs))
+    process_health = getattr(engine, "process_health", None)
+    if process_health:
+        process_health.heartbeat("SCREENING_DATA_LOADING", force=True)
     universe_data, index_df = load_us_market_data_fast(
         _all_tickers, screener.cfg, held_tickers=_force_keep
     )
+    if process_health:
+        process_health.heartbeat("SCREENING_DATA_LOADED", force=True)
 
     for t, df in universe_data.items():
         broker.update_price(t, float(df["Close"].iloc[-1]))
@@ -445,9 +469,82 @@ def run_daily_screening(
     )
 
     signals = screener.scan_universe(universe_data, index_df, meta_map)
+    if process_health:
+        process_health.heartbeat("SCREENING_FILTERS_COMPLETE", force=True)
+    audit_now = datetime.now(US_TZ)
+    audit.record_scan_rows(
+        getattr(screener, "last_scan_audit", []),
+        regime=screener.cfg.market_regime,
+        now=audit_now,
+    )
+
+    raw_signal_tickers = {str(s.ticker).upper() for s in signals}
     signals = _apply_v42_vcp_filter(signals, universe_data)
     signals = _merge_pinned_core_leaders(signals, universe_data, screener.cfg.hard_stop_pct)
+    merged_signal_tickers = {str(s.ticker).upper() for s in signals}
+    for ticker in sorted(merged_signal_tickers - raw_signal_tickers):
+        audit.record(
+            stage="SCREEN_PINNED", event="CORE_LEADER_ADDED", outcome="PASS",
+            ticker=ticker, reason_code="CORE_LEADER_PIN_MERGED",
+            market_regime=screener.cfg.market_regime, now=audit_now,
+            dedupe_key=("CORE_LEADER_PIN_MERGED",),
+        )
+
+    # The existing config exposes a fractional position-allocation value under
+    # max_positions, while RiskManager.can_enter compares it to an integer count.
+    # Record the resulting semantics without changing the live rule.
+    try:
+        configured_limit = float(screener.cfg.max_positions)
+        if not configured_limit.is_integer():
+            effective_count_limit = (
+                int(configured_limit) + (1 if configured_limit > int(configured_limit) else 0)
+            )
+            audit.record(
+                stage="CONFIG_AUDIT", event="CONFIG_SEMANTIC_WARNING", outcome="WARN",
+                reason_code="NON_INTEGER_MAX_POSITIONS_USED_AS_COUNT",
+                reason_detail=(
+                    "RiskManager.can_enter compares len(positions) >= cfg.max_positions. "
+                    f"Configured value={configured_limit}; effective maximum count under "
+                    f"that comparison={effective_count_limit}. No strategy setting was changed."
+                ),
+                market_regime=screener.cfg.market_regime,
+                max_positions_setting=configured_limit,
+                open_positions_count=len(engine.positions),
+                now=audit_now,
+                dedupe_key=("NON_INTEGER_MAX_POSITIONS_USED_AS_COUNT", str(configured_limit)),
+            )
+    except (TypeError, ValueError):
+        audit.record(
+            stage="CONFIG_AUDIT", event="CONFIG_SEMANTIC_WARNING", outcome="WARN",
+            reason_code="INVALID_MAX_POSITIONS_SETTING",
+            reason_detail="cfg.max_positions could not be converted to a numeric value.",
+            market_regime=screener.cfg.market_regime,
+            now=audit_now, dedupe_key=("INVALID_MAX_POSITIONS_SETTING",),
+        )
+
     engine.load_watchlist(signals)
+    for signal in signals:
+        ticker = str(signal.ticker).upper()
+        if ticker in engine.positions:
+            audit.record(
+                stage="WATCHLIST", event="WATCHLIST_FILTERED", outcome="BLOCKED",
+                ticker=ticker, reason_code="ALREADY_HELD",
+                market_regime=screener.cfg.market_regime,
+                open_positions_count=len(engine.positions),
+                now=audit_now, dedupe_key=("ALREADY_HELD",),
+            )
+        elif ticker in engine.watchlist:
+            audit.record(
+                stage="WATCHLIST", event="WATCHLIST_LOADED", outcome="PASS",
+                ticker=ticker, reason_code="READY_FOR_INTRADAY_MONITOR",
+                market_regime=screener.cfg.market_regime,
+                pivot_price=signal.pivot_price,
+                current_price=signal.close,
+                open_positions_count=len(engine.positions),
+                max_positions_setting=screener.cfg.max_positions,
+                initial_position_pct=screener.cfg.initial_position_pct,
+                now=audit_now, dedupe_key=("READY_FOR_INTRADAY_MONITOR",),
+            )
     broker.log_watchlist_snapshot(signals, screener.cfg.market_regime)
     try:
         from dataclasses import asdict as _asdict
@@ -460,6 +557,24 @@ def run_daily_screening(
             _json.dump({"regime": screener.cfg.market_regime, "updated_at": _dt.now().isoformat()}, _rf, ensure_ascii=False, indent=2)
     except Exception as _e:
         print(f"[WARN] active_watchlist / market_regime 저장 실패: {_e}")
+
+    audit_completed_at = datetime.now(US_TZ)
+    audit.record(
+        stage="SCREEN_CONTEXT", event="SCREENING_RUN_COMPLETED", outcome="COMPLETE",
+        reason_code="DAILY_SCREENING_CONTEXT",
+        reason_detail=(
+            f"SPY close={spy_close:.4f}; SMA20={spy_sma20:.4f}; "
+            f"SMA50={spy_sma50:.4f}; SMA200={spy_sma200:.4f}; "
+            f"V50 regime={v50_reg}; universe_rows={len(universe_data)}; "
+            f"signals={len(signals)}; elapsed_seconds={time.time() - t0:.2f}"
+        ),
+        market_regime=screener.cfg.market_regime,
+        current_price=spy_close, open_positions_count=len(engine.positions),
+        max_positions_setting=screener.cfg.max_positions,
+        initial_position_pct=screener.cfg.initial_position_pct,
+        now=audit_completed_at,
+        scan_started_at_utc=scan_started_at.astimezone(ZoneInfo("UTC")).isoformat(timespec="seconds"),
+    )
 
     print(f"\n스크리닝 완료 ({time.time() - t0:.1f}초 소요) | 최종 주도주 돌파 감시 목록: {len(signals)}개")
     print("=" * 78)
@@ -510,6 +625,17 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
     elapsed_ratio = max(elapsed_min / session_length, 0.05)
     live_data = yf.download(tickers=active_tickers, period="1d", interval="1m", group_by="ticker", progress=False)
     if live_data is None or live_data.empty:
+        audit = getattr(engine, "audit_logger", None)
+        if audit:
+            for ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                    outcome="BLOCKED", ticker=ticker,
+                    reason_code="LIVE_MARKET_DATA_UNAVAILABLE",
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now, dedupe_key=("LIVE_MARKET_DATA_UNAVAILABLE",),
+                )
         return
 
     # 동일 섹터 최대 2종목 쏠림 제한을 위한 현재 보유 섹터 집계
@@ -521,7 +647,20 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
             sector_counts[sec] = sector_counts.get(sec, 0) + 1
 
     for ticker in active_tickers:
+        process_health = getattr(engine, "process_health", None)
+        if process_health:
+            process_health.heartbeat("INTRADAY_TICK")
         if ticker not in universe_data:
+            audit = getattr(engine, "audit_logger", None)
+            if audit and ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                    outcome="BLOCKED", ticker=ticker,
+                    reason_code="TICKER_MISSING_FROM_DAILY_UNIVERSE_DATA",
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now, dedupe_key=("TICKER_MISSING_FROM_DAILY_UNIVERSE_DATA",),
+                )
             continue
         try:
             df_daily = universe_data[ticker]
@@ -538,6 +677,15 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
                 t_live = live_data[ticker].dropna(subset=["Close"])
 
             if t_live.empty:
+                audit = getattr(engine, "audit_logger", None)
+                if audit and ticker in engine.watchlist:
+                    audit.record(
+                        stage="INTRADAY_DATA", event="ENTRY_EVALUATION_BLOCKED",
+                        outcome="BLOCKED", ticker=ticker,
+                        reason_code="NO_VALID_INTRADAY_BARS",
+                        market_regime=getattr(engine.cfg, "market_regime", ""),
+                        now=us_now, dedupe_key=("NO_VALID_INTRADAY_BARS",),
+                    )
                 continue
 
             open_price = float(t_live["Open"].iloc[0])
@@ -550,10 +698,34 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
             # 신규 진입 종목 방어: (1) 개장 첫 10분간 시가 위 양봉 필수 (2) 동일 섹터 최대 2종목 제한
             if ticker not in engine.positions:
                 if elapsed_min < 10 and curr_price <= open_price:
+                    audit = getattr(engine, "audit_logger", None)
+                    if audit and ticker in engine.watchlist:
+                        audit.record(
+                            stage="INTRADAY_GATE", event="ENTRY_EVALUATION_BLOCKED",
+                            outcome="BLOCKED", ticker=ticker,
+                            reason_code="OPENING_10M_NOT_ABOVE_OPEN",
+                            current_price=curr_price, open_price=open_price,
+                            market_regime=getattr(engine.cfg, "market_regime", ""),
+                            open_positions_count=len(engine.positions),
+                            now=us_now, dedupe_key=("OPENING_10M_NOT_ABOVE_OPEN",),
+                        )
                     continue
                 sig_obj = engine.watchlist.get(ticker)
                 sec = getattr(sig_obj, "sector", "Unknown") if sig_obj else "Unknown"
                 if sec != "Unknown" and sector_counts.get(sec, 0) >= 2:
+                    audit = getattr(engine, "audit_logger", None)
+                    if audit and ticker in engine.watchlist:
+                        audit.record(
+                            stage="INTRADAY_GATE", event="ENTRY_EVALUATION_BLOCKED",
+                            outcome="BLOCKED", ticker=ticker,
+                            reason_code="SECTOR_CONCENTRATION_LIMIT",
+                            reason_detail=f"sector={sec}; held_in_sector={sector_counts.get(sec, 0)}; limit=2",
+                            current_price=curr_price, open_price=open_price,
+                            sector=sec, sector_open_positions=sector_counts.get(sec, 0),
+                            market_regime=getattr(engine.cfg, "market_regime", ""),
+                            open_positions_count=len(engine.positions),
+                            now=us_now, dedupe_key=("SECTOR_CONCENTRATION_LIMIT", sec),
+                        )
                     continue
 
             before_cnt = len(engine.positions)
@@ -572,7 +744,27 @@ def run_intraday_monitor(engine: ExecutionEngine, broker: MockUSBroker, universe
                 sec = getattr(sig_obj, "sector", "Unknown") if sig_obj else "Unknown"
                 if sec != "Unknown":
                     sector_counts[sec] = sector_counts.get(sec, 0) + 1
-        except Exception:
+        except BrokerPersistenceError:
+            raise
+        except Exception as _e:
+            if getattr(broker, "_state_commit_pending", False):
+                raise BrokerPersistenceError(
+                    "intraday monitor caught an error while a paper trade state commit was pending."
+                ) from _e
+            audit = getattr(engine, "audit_logger", None)
+            if audit and ticker in engine.watchlist:
+                audit.record(
+                    stage="INTRADAY_EVALUATION",
+                    event="ENTRY_EVALUATION_ERROR",
+                    outcome="ERROR",
+                    ticker=ticker,
+                    reason_code="INTRADAY_MONITOR_EXCEPTION",
+                    reason_detail=repr(_e),
+                    market_regime=getattr(engine.cfg, "market_regime", ""),
+                    open_positions_count=len(engine.positions),
+                    now=us_now,
+                    dedupe_key=("INTRADAY_MONITOR_EXCEPTION", type(_e).__name__),
+                )
             continue
 
     broker.save_engine_positions(engine)
@@ -594,6 +786,9 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
             raw = yf.download(tickers=pos_tickers, start=start_date, group_by="ticker", progress=False)
         if raw is not None and not raw.empty:
             for ticker in pos_tickers:
+                process_health = getattr(engine, "process_health", None)
+                if process_health:
+                    process_health.heartbeat("CLOSING_POSITION_CHECK")
                 try:
                     if len(pos_tickers) == 1:
                         df = raw.copy()
@@ -609,7 +804,13 @@ def run_closing_check(engine: ExecutionEngine, broker: MockUSBroker, regime: str
 
                     broker.update_price(ticker, float(df["Close"].iloc[-1]))
                     engine.on_market_close_check(ticker, df, us_now)
-                except Exception:
+                except BrokerPersistenceError:
+                    raise
+                except Exception as exc:
+                    if getattr(broker, "_state_commit_pending", False):
+                        raise BrokerPersistenceError(
+                            "closing check failed while a paper trade state commit was pending."
+                        ) from exc
                     continue
 
     broker.save_engine_positions(engine)
@@ -656,6 +857,19 @@ def _enable_windows_keep_awake() -> None:
 
 
 if __name__ == "__main__":
+    try:
+        _instance_lock_handle = acquire_instance_lock("paper_logs/bot.lock")
+        verify_startup_state(
+            trades_path="paper_logs/paper_trades.csv",
+            state_path="paper_logs/paper_state.json",
+        )
+    except StartupStateError as exc:
+        print(f"[PAPER 시작 차단] {exc}")
+        raise SystemExit(2)
+    except RuntimeError as exc:
+        print(f"[PAPER 중복 실행 차단] {exc}")
+        raise SystemExit(3)
+
     _enable_windows_keep_awake()
     cfg = TradingConfig()
     broker = MockUSBroker(initial_cash=INITIAL_CASH_USD)
@@ -663,39 +877,53 @@ if __name__ == "__main__":
     risk_mgr = RiskManager(cfg)
     engine = ExecutionEngine(cfg, risk_mgr, broker)
 
-    broker.sync_engine_positions(engine)
-    target_tickers, meta_map = get_full_us_universe()
+    process_health = ProcessHealthMonitor(run_id=engine.audit_logger.run_id)
+    engine.process_health = process_health
+    process_health.start()
 
-    cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+    try:
+        broker.sync_engine_positions(engine)
+        target_tickers, meta_map = get_full_us_universe()
+        cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+        process_health.heartbeat("INITIAL_SCREENING_COMPLETE", force=True)
 
-    last_screen_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
-    last_close_check_date = None
+        last_screen_date = datetime.now(US_TZ).strftime("%Y-%m-%d")
+        last_close_check_date = None
 
-    print("\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
-    while True:
-        us_now = datetime.now(US_TZ)
-        today_str = us_now.strftime("%Y-%m-%d")
+        print("\n[$1,350.00 가상매매 엔진 가동 중] 모든 기록은 paper_logs/ 폴더에 자동 저장됩니다. (종료: Ctrl + C)")
+        while True:
+            process_health.heartbeat("MAIN_LOOP")
+            us_now = datetime.now(US_TZ)
+            today_str = us_now.strftime("%Y-%m-%d")
 
-        if us_now.weekday() >= 5 or today_str in US_HOLIDAYS:
-            time.sleep(60)
-            continue
+            if us_now.weekday() >= 5 or today_str in US_HOLIDAYS:
+                process_health.heartbeat("MARKET_CLOSED_WAIT")
+                time.sleep(60)
+                continue
 
-        is_early = today_str in EARLY_CLOSE_DATES
+            is_early = today_str in EARLY_CLOSE_DATES
 
-        # 1. 미국 장전 08:30 ET 일일 스크리닝
-        if us_now.hour == 8 and us_now.minute >= 30 and last_screen_date != today_str:
-            cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
-            last_screen_date = today_str
+            # 1. 미국 장전 08:30 ET 일일 스크리닝
+            if us_now.hour == 8 and us_now.minute >= 30 and last_screen_date != today_str:
+                cached_data = run_daily_screening(screener, engine, broker, target_tickers, meta_map)
+                last_screen_date = today_str
 
-        # 2. 미국 장 마감 10분 전 (조기폐장일 12:50 ET / 일반일 15:50 ET) 청산 체크 및 일별 계좌 스냅샷 기록
-        close_check_reached = (
-            (is_early and (us_now.hour > 12 or (us_now.hour == 12 and us_now.minute >= 50)))
-            or (not is_early and (us_now.hour > 15 or (us_now.hour == 15 and us_now.minute >= 50)))
-        )
-        if close_check_reached and last_close_check_date != today_str:
-            run_closing_check(engine, broker, cfg.market_regime)
-            last_close_check_date = today_str
+            # 2. 미국 장 마감 10분 전 청산 체크 및 일별 계좌 스냅샷 기록
+            close_check_reached = (
+                (is_early and (us_now.hour > 12 or (us_now.hour == 12 and us_now.minute >= 50)))
+                or (not is_early and (us_now.hour > 15 or (us_now.hour == 15 and us_now.minute >= 50)))
+            )
+            if close_check_reached and last_close_check_date != today_str:
+                run_closing_check(engine, broker, cfg.market_regime)
+                last_close_check_date = today_str
 
-        # 3. 미국 정규장 실시간 틱 감시 (15초 주기)
-        run_intraday_monitor(engine, broker, cached_data)
-        time.sleep(15)
+            # 3. 미국 정규장 실시간 틱 감시 (15초 주기)
+            run_intraday_monitor(engine, broker, cached_data)
+            process_health.heartbeat("MAIN_LOOP_COMPLETE")
+            time.sleep(15)
+    except KeyboardInterrupt:
+        process_health.stop("KEYBOARD_INTERRUPT")
+        raise
+    except BaseException as exc:
+        process_health.fail(exc)
+        raise
