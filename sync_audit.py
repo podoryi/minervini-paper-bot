@@ -166,7 +166,7 @@ def run_daily_audit():
         allowed_slots = MAX_SLOTS if (len(positions) > 0 and has_pilot) else base_slots
 
     print("=" * 96)
-    print(f" [WEINSTEIN_W Frontier v1.2 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f" [WEINSTEIN_W Frontier v1.3 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 96)
     print(f" - 시장 레짐 : {regime_str}")
     print(f" - SPY 지표  : Close ${spy_close:,.2f} | 50MA ${spy_ma50:,.2f} | 150MA ${spy_ma150:,.2f}")
