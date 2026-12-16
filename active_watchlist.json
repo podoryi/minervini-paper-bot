@@ -1,6 +1,6 @@
 {
   "strategy": "WEINSTEIN_W_FRONTIER_V1_2",
-  "updated_at": "2026-12-16 17:25:42",
+  "updated_at": "2026-12-16 18:03:47",
   "params": {
     "max_ext_150ma": 1.85,
     "vcp_max": 0.95,
