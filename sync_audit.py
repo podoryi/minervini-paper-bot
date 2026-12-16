@@ -1,0 +1,181 @@
+﻿import json
+import os
+from datetime import datetime
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+MAX_SLOTS = 3
+STOP_LOSS_PCT = -0.08
+BREAKEVEN_TRIGGER = 0.15
+SUPER_TREND_TRIGGER = 0.30
+PROFIT_LOCK_1_TRIG = 0.50
+PROFIT_LOCK_1_FLOOR = 0.20
+RVOL_REQ = 1.20
+PILOT_PROFIT_UNLOCK = 0.03
+SWAP_MIN_HELD_DAYS = 10
+SWAP_MAX_GAIN_PCT = 0.03
+
+WATCHLIST_FILE = "active_watchlist.json"
+POSITIONS_FILE = "positions_state.json"
+
+def load_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_json(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+def run_daily_audit():
+    wl_data = load_json(WATCHLIST_FILE, {"watchlist": []})
+    watchlist = wl_data.get("watchlist", [])
+    pos_state = load_json(POSITIONS_FILE, {"bull_streak": 0, "positions": {}})
+    positions = pos_state.get("positions", {})
+
+    wl_tickers = [x["ticker"] for x in watchlist]
+    held_tickers = list(positions.keys())
+    all_symbols = sorted(list(set(["SPY", "SGOV"] + wl_tickers + held_tickers)))
+
+    raw = yf.download(all_symbols, period="1y", auto_adjust=True, progress=False, group_by="ticker", threads=True)
+    avail = set(raw.columns.get_level_values(0))
+
+    spy = raw["SPY"].dropna()
+    spy_close = float(spy["Close"].iloc[-1])
+    spy_ma50 = float(spy["Close"].rolling(50).mean().iloc[-1])
+    spy_ma150 = float(spy["Close"].rolling(150).mean().iloc[-1])
+
+    is_bull = spy_close >= spy_ma150
+    is_strong_bull = is_bull and (spy_ma50 > spy_ma150)
+
+    if is_bull:
+        bull_streak = int(pos_state.get("bull_streak", 0)) + 1
+        regime_str = "STRONG_BULL (SPY >= 150MA & 50MA > 150MA)" if is_strong_bull else f"EARLY_BULL (Day {bull_streak})"
+    else:
+        bull_streak = 0
+        regime_str = "BEAR (SPY < 150MA -> SGOV 전액 파킹)"
+
+    # 1) 허용 슬롯 산출 (Frontier v1)
+    if not is_bull:
+        allowed_slots = 0
+    elif is_strong_bull:
+        allowed_slots = MAX_SLOTS
+    else:
+        has_pilot = any(
+            ((float(raw[t]["Close"].dropna().iloc[-1]) / p["entry_px"]) - 1 >= PILOT_PROFIT_UNLOCK) or p.get("be_locked", False)
+            for t, p in positions.items() if t in avail
+        )
+        base_slots = 1 if bull_streak == 1 else 2
+        allowed_slots = MAX_SLOTS if (len(positions) > 0 and has_pilot) else base_slots
+
+    print("=" * 88)
+    print(f" [WEINSTEIN_W Frontier v1 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("=" * 88)
+    print(f" - 시장 레짐 : {regime_str}")
+    print(f" - SPY 지표  : Close ${spy_close:,.2f} | 50MA ${spy_ma50:,.2f} | 150MA ${spy_ma150:,.2f}")
+    print(f" - 허용 슬롯 : {len(positions)} / {allowed_slots} 슬롯 사용 중 (최대 {MAX_SLOTS}슬롯)")
+    print("-" * 88)
+
+    # 2) 보유 포지션 점검 (+30% 50MA 승격 & +50% +20% 수익잠금 반영)
+    exit_alerts = []
+    laggards_for_swap = []
+
+    if positions:
+        print(" [보유 포지션 상태 및 트레일링/스톱 점검]")
+        for t, p in positions.items():
+            if t not in avail:
+                continue
+            df = raw[t].dropna()
+            c_px = float(df["Close"].iloc[-1])
+            h_px = float(df["High"].iloc[-1])
+            ma20 = float(df["Close"].rolling(20).mean().iloc[-1])
+            ma50 = float(df["Close"].rolling(50).mean().iloc[-1])
+
+            entry_px = float(p["entry_px"])
+            peak_px = max(float(p.get("peak_px", entry_px)), h_px)
+            held_days = int(p.get("held_days", 0)) + 1
+            cur_ret = (c_px / entry_px) - 1
+            peak_ret = (peak_px / entry_px) - 1
+
+            be_locked = bool(p.get("be_locked", False)) or (peak_ret >= BREAKEVEN_TRIGGER)
+            super_trend = bool(p.get("super_trend", False)) or (peak_ret >= SUPER_TREND_TRIGGER)
+            lock1 = bool(p.get("lock1", False)) or (peak_ret >= PROFIT_LOCK_1_TRIG)
+
+            stop_px = float(p.get("stop_px", entry_px * (1 + STOP_LOSS_PCT)))
+            if be_locked:
+                stop_px = max(stop_px, entry_px * 1.003)
+            if lock1:
+                stop_px = max(stop_px, entry_px * (1 + PROFIT_LOCK_1_FLOOR))
+
+            trail_mode = "50MA (슈퍼추세 승격)" if super_trend else ("20MA (기본 트레일링)" if be_locked else "초기 손절 대기")
+            trail_px = ma50 if super_trend else ma20
+
+            p.update({
+                "peak_px": round(peak_px, 4),
+                "held_days": held_days,
+                "be_locked": be_locked,
+                "super_trend": super_trend,
+                "lock1": lock1,
+                "stop_px": round(stop_px, 4)
+            })
+
+            status_tag = "HOLD"
+            if not is_bull:
+                status_tag = "SELL (BEAR 전환 시가 청산)"
+                exit_alerts.append((t, status_tag))
+            elif c_px <= stop_px:
+                status_tag = f"SELL (스톱선 ${stop_px:.2f} 이탈)"
+                exit_alerts.append((t, status_tag))
+            elif be_locked and c_px < trail_px:
+                status_tag = f"SELL ({'50MA' if super_trend else '20MA'} ${trail_px:.2f} 이탈)"
+                exit_alerts.append((t, status_tag))
+
+            if not be_locked and held_days >= SWAP_MIN_HELD_DAYS and cur_ret < SWAP_MAX_GAIN_PCT:
+                laggards_for_swap.append((cur_ret, t, held_days))
+
+            print(f"  * {t:5s} | 수익 {cur_ret*100:+6.2f}% (고점 {peak_ret*100:+6.2f}%) | 보유 {held_days:2d}일 | 스톱 ${stop_px:7.2f} | 모드: {trail_mode} -> [{status_tag}]")
+    else:
+        print(" [보유 포지션 없음] 현재 100% SGOV 파킹 대기 중")
+
+    # 3) 워치리스트 돌파 신호 및 Top 3 주도주 교체(Swap) 스캔
+    print("-" * 88)
+    print(" [워치리스트 돌파 신호 및 Top 3 주도주 교체(Swap) 스캔]")
+    breakout_signals = []
+    for item in watchlist:
+        t = item["ticker"]
+        if t in positions or t not in avail:
+            continue
+        df = raw[t].dropna()
+        c_px = float(df["Close"].iloc[-1])
+        h_px = float(df["High"].iloc[-1])
+        piv_px = float(df["High"].rolling(50).max().shift(1).iloc[-1])
+        vol_last = float(df["Volume"].iloc[-1])
+        vol20 = float(df["Volume"].rolling(20).mean().iloc[-1])
+        rvol = vol_last / vol20 if vol20 > 0 else 0.0
+
+        is_breakout = (h_px > piv_px) and (c_px >= piv_px) and (c_px <= piv_px * 1.05) and (rvol >= RVOL_REQ)
+        if is_breakout:
+            breakout_signals.append((item["rank"], t, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False)))
+
+    if not is_bull:
+        print("  * 시장 BEAR 상태: 신규 매수 및 교체 전면 중단")
+    elif not breakout_signals:
+        print("  * 금일 50일 피벗 + RVOL >= 1.20x 충족 신규 돌파 종목 없음")
+    else:
+        for rank, t, c_px, piv_px, rvol, is_top3 in breakout_signals:
+            action = "신규 매수 가능" if len(positions) < allowed_slots else "슬롯 만석 대기"
+            if len(positions) >= allowed_slots and allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
+                laggards_for_swap.sort()
+                lag_ret, lag_t, lag_days = laggards_for_swap[0]
+                action = f"★ SWAP 교체 발동! 정체종목 {lag_t}({lag_ret*100:+.1f}%, {lag_days}일) 매도 -> {t} 편입"
+            print(f"  * [#{rank:2d}] {t:5s} | 종가 ${c_px:7.2f} (피벗 ${piv_px:7.2f}) | RVOL {rvol:.2f}x -> {action}")
+
+    pos_state["bull_streak"] = bull_streak
+    pos_state["positions"] = positions
+    save_json(POSITIONS_FILE, pos_state)
+    print("=" * 88)
+
+if __name__ == "__main__":
+    run_daily_audit()
