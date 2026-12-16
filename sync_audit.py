@@ -23,6 +23,7 @@ SWAP_MAX_GAIN_PCT = 0.03
 
 WATCHLIST_FILE = "active_watchlist.json"
 POSITIONS_FILE = "positions_state.json"
+IPO_WATCHLIST_FILE = "ipo_watchlist.json"
 
 def load_json(path, default):
     if not os.path.exists(path):
@@ -62,11 +63,68 @@ def count_sector_slots(positions, sector_map, target_sector, exclude_ticker=None
         if pt != exclude_ticker and (pinfo.get("sector") or sector_map.get(pt, "Unknown")) == target_sector
     )
 
+def scan_ipo_primary_base(ipo_tickers, is_bull):
+    print(" [IPO / Primary Base 전용 보조 모니터] (상장 15~159일 · 20일 고점 돌파 + RVOL >= 1.50x · 메인 슬롯 미간섭)")
+    if not ipo_tickers:
+        print("  * ipo_watchlist.json에 등록된 감시 티커 없음")
+        return
+
+    for t in ipo_tickers:
+        try:
+            raw = yf.download(t, period="1y", auto_adjust=True, progress=False)
+            if raw is None or raw.empty:
+                print(f"  * {t:6s} | 데이터 조회 불가 (티커 확인 필요)")
+                continue
+            if isinstance(raw.columns, pd.MultiIndex):
+                raw.columns = raw.columns.get_level_values(0)
+            df = raw[["Open", "High", "Low", "Close", "Volume"]].dropna()
+            n_days = len(df)
+
+            if n_days < 15:
+                print(f"  * {t:6s} | 상장 {n_days:3d}일 차 -> 대기 (최소 15거래일 베이스 형성 필요)")
+                continue
+            if n_days >= 160:
+                print(f"  * {t:6s} | 상장 {n_days:3d}일 차 -> IPO 구간 졸업 (정규 S&P 500 150MA 트랙 전환 대상)")
+                continue
+
+            c_px = float(df["Close"].iloc[-1])
+            h_px = float(df["High"].iloc[-1])
+            l_px = float(df["Low"].iloc[-1])
+            o_px = float(df["Open"].iloc[-1])
+
+            lookback = min(20, n_days - 1)
+            piv_20 = float(df["High"].iloc[-(lookback + 1):-1].max())
+            ipo_high = float(df["High"].max())
+            ipo_low = float(df["Low"].min())
+
+            vol_last = float(df["Volume"].iloc[-1])
+            vol_avg = float(df["Volume"].iloc[-(lookback + 1):-1].mean())
+            rvol = vol_last / vol_avg if vol_avg > 0 else 0.0
+
+            dist_piv = ((c_px / piv_20) - 1) * 100
+            dd_from_high = ((c_px / ipo_high) - 1) * 100
+            breakout_ok = (h_px > piv_20) and (c_px >= piv_20) and (c_px > o_px) and (rvol >= 1.50)
+
+            if breakout_ok:
+                regime_note = "즉시 검토 가능" if is_bull else "신호 발생 (단, 시장 BEAR 주의)"
+                sig_str = f"★ PRIMARY BASE 돌파! ({regime_note})"
+            else:
+                sig_str = f"베이스 형성 중 (피벗까지 {dist_piv:+.2f}%)"
+
+            print(
+                f"  * {t:6s} | 상장 {n_days:3d}일 | 현재가 ${c_px:7.2f} | 20일피벗 ${piv_20:7.2f} ({dist_piv:+6.2f}%) "
+                f"| 고점대비 {dd_from_high:+6.1f}% | RVOL {rvol:4.2f}x -> {sig_str}"
+            )
+        except Exception as e:
+            print(f"  * {t:6s} | 조회 오류: {e}")
+
 def run_daily_audit():
     wl_data = load_json(WATCHLIST_FILE, {"watchlist": []})
     watchlist = wl_data.get("watchlist", [])
     pos_state = load_json(POSITIONS_FILE, {"bull_streak": 0, "positions": {}})
     positions = pos_state.get("positions", {})
+    ipo_data = load_json(IPO_WATCHLIST_FILE, {"tickers": ["ANT"]})
+    ipo_tickers = [x.strip().upper() for x in ipo_data.get("tickers", []) if x.strip()]
 
     sector_map = resolve_sector_map(watchlist, positions)
     for t, p in positions.items():
@@ -183,7 +241,6 @@ def run_daily_audit():
         df = raw[t].dropna()
         c_px = float(df["Close"].iloc[-1])
         h_px = float(df["High"].iloc[-1])
-        l_px = float(df["Low"].iloc[-1])
         piv_px = float(df["High"].rolling(50).max().shift(1).iloc[-1])
         vol_last = float(df["Volume"].iloc[-1])
         vol20 = float(df["Volume"].rolling(20).mean().iloc[-1])
@@ -228,6 +285,9 @@ def run_daily_audit():
                     else:
                         action = f"SWAP 보류 (교체 후 '{sec_name}' 2슬롯 상한 초과)"
             print(f"  * [#{rank:2d}] {t:5s} [{sec_name[:14]:14s}] | 종가 ${c_px:7.2f} (피벗 ${piv_px:7.2f}) | RVOL {rvol:.2f}x -> {action}")
+
+    print("-" * 96)
+    scan_ipo_primary_base(ipo_tickers, is_bull)
 
     pos_state["bull_streak"] = bull_streak
     pos_state["positions"] = positions
