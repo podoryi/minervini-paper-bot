@@ -1,4 +1,4 @@
-﻿$repo = "C:\Users\podor\minervini_bot"
+$repo = "C:\Users\podor\minervini_bot"
 $logFile = "$repo\paper_logs\weekly_scheduler.log"
 Set-Location $repo
 
@@ -26,3 +26,8 @@ try {
 catch {
     Add-Content -Path $logFile -Value "[ERROR] $_`n" -Encoding UTF8
 }
+
+
+# 주간 워치리스트 갱신 직후 중복 시세 교정 및 Financial Space 대시보드 동기화
+python C:\Users\podor\minervini_bot\fix_stale_prices.py
+python C:\Users\podor\financial_space\sync_desk.py
