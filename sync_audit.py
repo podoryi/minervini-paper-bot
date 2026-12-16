@@ -1,4 +1,4 @@
-﻿import io
+import io
 import json
 import os
 import urllib.request
@@ -28,7 +28,7 @@ IPO_WATCHLIST_FILE = "ipo_watchlist.json"
 def load_json(path, default):
     if not os.path.exists(path):
         return default
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
 
 def save_json(path, data):
