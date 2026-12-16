@@ -270,7 +270,9 @@ def run_daily_audit():
                 if cur_sec_cnt >= MAX_SLOTS_PER_SECTOR:
                     action = f"BLOCKED (동일 섹터 '{sec_name}' 이미 {cur_sec_cnt}/{MAX_SLOTS_PER_SECTOR}슬롯 점유)"
                 else:
-                    action = f"신규 매수 가능 (섹터 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}슬롯)"
+                    denom = max(2 - len(positions), allowed_slots - len(positions))
+                    alloc_pct = 100.0 / denom
+                    action = f"\uc2e0\uaddc \ub9e4\uc218 \uac00\ub2a5 (\uc139\ud130 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}\uc2ac\ub86f \u00b7 v1.3 \uad8c\uc7a5\ube44\uc911: \uac00\uc6a9\ud604\uae08 {alloc_pct:.1f}%)"
             else:
                 action = "슬롯 만석 대기"
                 if allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
