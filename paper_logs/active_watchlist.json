@@ -1,14 +1,16 @@
 {
-  "strategy": "WEINSTEIN_W_FRONTIER_V1",
-  "updated_at": "2026-12-16 16:10:33",
+  "strategy": "WEINSTEIN_W_FRONTIER_V1_1",
+  "updated_at": "2026-12-16 17:02:35",
   "params": {
     "max_ext_150ma": 1.85,
     "vcp_max": 0.95,
-    "top_n": 20
+    "top_n": 20,
+    "max_slots_per_sector": 2
   },
   "watchlist": [
     {
       "ticker": "MRNA",
+      "sector": "Health Care",
       "rs_score": 169.12,
       "close": 227.18,
       "pivot_50d": 280.8,
@@ -21,6 +23,7 @@
     },
     {
       "ticker": "PTC",
+      "sector": "Information Technology",
       "rs_score": 57.21,
       "close": 196.45,
       "pivot_50d": 197.15,
@@ -33,6 +36,7 @@
     },
     {
       "ticker": "REGN",
+      "sector": "Health Care",
       "rs_score": 47.69,
       "close": 1034.47,
       "pivot_50d": 1068.0,
@@ -45,6 +49,7 @@
     },
     {
       "ticker": "CBOE",
+      "sector": "Financials",
       "rs_score": 32.13,
       "close": 367.36,
       "pivot_50d": 391.37,
@@ -57,6 +62,7 @@
     },
     {
       "ticker": "AMGN",
+      "sector": "Health Care",
       "rs_score": 31.1,
       "close": 474.83,
       "pivot_50d": 488.53,
@@ -69,6 +75,7 @@
     },
     {
       "ticker": "IDXX",
+      "sector": "Health Care",
       "rs_score": 29.96,
       "close": 692.53,
       "pivot_50d": 734.13,
@@ -81,6 +88,7 @@
     },
     {
       "ticker": "VLTO",
+      "sector": "Industrials",
       "rs_score": 29.85,
       "close": 116.52,
       "pivot_50d": 122.0,
@@ -93,6 +101,7 @@
     },
     {
       "ticker": "DLTR",
+      "sector": "Consumer Staples",
       "rs_score": 29.34,
       "close": 145.93,
       "pivot_50d": 156.99,
@@ -105,6 +114,7 @@
     },
     {
       "ticker": "DIS",
+      "sector": "Communication Services",
       "rs_score": 26.94,
       "close": 132.21,
       "pivot_50d": 133.89,
@@ -117,6 +127,7 @@
     },
     {
       "ticker": "TYL",
+      "sector": "Information Technology",
       "rs_score": 26.6,
       "close": 411.16,
       "pivot_50d": 437.36,
@@ -129,6 +140,7 @@
     },
     {
       "ticker": "LH",
+      "sector": "Health Care",
       "rs_score": 26.52,
       "close": 375.32,
       "pivot_50d": 388.81,
@@ -141,6 +153,7 @@
     },
     {
       "ticker": "ALLE",
+      "sector": "Industrials",
       "rs_score": 25.63,
       "close": 182.51,
       "pivot_50d": 195.51,
@@ -153,6 +166,7 @@
     },
     {
       "ticker": "CLX",
+      "sector": "Consumer Staples",
       "rs_score": 25.2,
       "close": 111.18,
       "pivot_50d": 115.67,
@@ -165,6 +179,7 @@
     },
     {
       "ticker": "MCK",
+      "sector": "Health Care",
       "rs_score": 24.63,
       "close": 1054.81,
       "pivot_50d": 1120.52,
@@ -177,6 +192,7 @@
     },
     {
       "ticker": "ADP",
+      "sector": "Industrials",
       "rs_score": 23.27,
       "close": 308.4,
       "pivot_50d": 325.25,
@@ -189,6 +205,7 @@
     },
     {
       "ticker": "EW",
+      "sector": "Health Care",
       "rs_score": 22.74,
       "close": 105.5,
       "pivot_50d": 108.94,
@@ -201,6 +218,7 @@
     },
     {
       "ticker": "MA",
+      "sector": "Financials",
       "rs_score": 22.54,
       "close": 656.65,
       "pivot_50d": 682.16,
@@ -213,6 +231,7 @@
     },
     {
       "ticker": "V",
+      "sector": "Financials",
       "rs_score": 21.75,
       "close": 428.69,
       "pivot_50d": 441.49,
@@ -225,6 +244,7 @@
     },
     {
       "ticker": "MRSH",
+      "sector": "Financials",
       "rs_score": 20.52,
       "close": 208.08,
       "pivot_50d": 219.9,
@@ -237,6 +257,7 @@
     },
     {
       "ticker": "LLY",
+      "sector": "Health Care",
       "rs_score": 20.5,
       "close": 1363.35,
       "pivot_50d": 1475.25,

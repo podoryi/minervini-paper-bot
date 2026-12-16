@@ -1,11 +1,14 @@
-﻿import json
+﻿import io
+import json
 import os
+import urllib.request
 from datetime import datetime
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
 MAX_SLOTS = 3
+MAX_SLOTS_PER_SECTOR = 2
 STOP_LOSS_PCT = -0.08
 BREAKEVEN_TRIGGER = 0.15
 SUPER_TREND_TRIGGER = 0.30
@@ -29,11 +32,44 @@ def save_json(path, data):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
+def resolve_sector_map(watchlist, positions):
+    smap = {item["ticker"]: item.get("sector", "Unknown") for item in watchlist}
+    for t, p in positions.items():
+        if p.get("sector") and p["sector"] != "Unknown":
+            smap[t] = p["sector"]
+
+    missing = [t for t in list(positions.keys()) + [x["ticker"] for x in watchlist] if smap.get(t, "Unknown") == "Unknown"]
+    if missing:
+        try:
+            url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8")
+            df = pd.read_html(io.StringIO(html))[0]
+            df["Symbol"] = df["Symbol"].astype(str).str.replace(".", "-", regex=False).str.strip()
+            wiki_map = dict(zip(df["Symbol"], df["GICS Sector"].astype(str).str.strip()))
+            for t in missing:
+                if t in wiki_map:
+                    smap[t] = wiki_map[t]
+        except Exception:
+            pass
+    return smap
+
+def count_sector_slots(positions, sector_map, target_sector, exclude_ticker=None):
+    return sum(
+        1 for pt, pinfo in positions.items()
+        if pt != exclude_ticker and (pinfo.get("sector") or sector_map.get(pt, "Unknown")) == target_sector
+    )
+
 def run_daily_audit():
     wl_data = load_json(WATCHLIST_FILE, {"watchlist": []})
     watchlist = wl_data.get("watchlist", [])
     pos_state = load_json(POSITIONS_FILE, {"bull_streak": 0, "positions": {}})
     positions = pos_state.get("positions", {})
+
+    sector_map = resolve_sector_map(watchlist, positions)
+    for t, p in positions.items():
+        if not p.get("sector") or p["sector"] == "Unknown":
+            p["sector"] = sector_map.get(t, "Unknown")
 
     wl_tickers = [x["ticker"] for x in watchlist]
     held_tickers = list(positions.keys())
@@ -70,20 +106,19 @@ def run_daily_audit():
         base_slots = 1 if bull_streak == 1 else 2
         allowed_slots = MAX_SLOTS if (len(positions) > 0 and has_pilot) else base_slots
 
-    print("=" * 88)
-    print(f" [WEINSTEIN_W Frontier v1 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 88)
+    print("=" * 96)
+    print(f" [WEINSTEIN_W Frontier v1.1 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("=" * 96)
     print(f" - 시장 레짐 : {regime_str}")
     print(f" - SPY 지표  : Close ${spy_close:,.2f} | 50MA ${spy_ma50:,.2f} | 150MA ${spy_ma150:,.2f}")
-    print(f" - 허용 슬롯 : {len(positions)} / {allowed_slots} 슬롯 사용 중 (최대 {MAX_SLOTS}슬롯)")
-    print("-" * 88)
+    print(f" - 허용 슬롯 : {len(positions)} / {allowed_slots} 슬롯 사용 중 (최대 {MAX_SLOTS}슬롯 · 동일 섹터 최대 {MAX_SLOTS_PER_SECTOR}슬롯)")
+    print("-" * 96)
 
     # 2) 보유 포지션 점검 (+30% 50MA 승격 & +50% +20% 수익잠금 반영)
-    exit_alerts = []
     laggards_for_swap = []
 
     if positions:
-        print(" [보유 포지션 상태 및 트레일링/스톱 점검]")
+        print(" [보유 포지션 상태 및 트레일링/스톱/섹터 점검]")
         for t, p in positions.items():
             if t not in avail:
                 continue
@@ -98,6 +133,7 @@ def run_daily_audit():
             held_days = int(p.get("held_days", 0)) + 1
             cur_ret = (c_px / entry_px) - 1
             peak_ret = (peak_px / entry_px) - 1
+            sec_name = p.get("sector", "Unknown")
 
             be_locked = bool(p.get("be_locked", False)) or (peak_ret >= BREAKEVEN_TRIGGER)
             super_trend = bool(p.get("super_trend", False)) or (peak_ret >= SUPER_TREND_TRIGGER)
@@ -113,6 +149,7 @@ def run_daily_audit():
             trail_px = ma50 if super_trend else ma20
 
             p.update({
+                "sector": sec_name,
                 "peak_px": round(peak_px, 4),
                 "held_days": held_days,
                 "be_locked": be_locked,
@@ -124,24 +161,21 @@ def run_daily_audit():
             status_tag = "HOLD"
             if not is_bull:
                 status_tag = "SELL (BEAR 전환 시가 청산)"
-                exit_alerts.append((t, status_tag))
             elif c_px <= stop_px:
                 status_tag = f"SELL (스톱선 ${stop_px:.2f} 이탈)"
-                exit_alerts.append((t, status_tag))
             elif be_locked and c_px < trail_px:
                 status_tag = f"SELL ({'50MA' if super_trend else '20MA'} ${trail_px:.2f} 이탈)"
-                exit_alerts.append((t, status_tag))
 
             if not be_locked and held_days >= SWAP_MIN_HELD_DAYS and cur_ret < SWAP_MAX_GAIN_PCT:
-                laggards_for_swap.append((cur_ret, t, held_days))
+                laggards_for_swap.append((cur_ret, t, held_days, sec_name))
 
-            print(f"  * {t:5s} | 수익 {cur_ret*100:+6.2f}% (고점 {peak_ret*100:+6.2f}%) | 보유 {held_days:2d}일 | 스톱 ${stop_px:7.2f} | 모드: {trail_mode} -> [{status_tag}]")
+            print(f"  * {t:5s} [{sec_name[:14]:14s}] | 수익 {cur_ret*100:+6.2f}% (고점 {peak_ret*100:+6.2f}%) | 보유 {held_days:2d}일 | 스톱 ${stop_px:7.2f} | {trail_mode} -> [{status_tag}]")
     else:
-        print(" [보유 포지션 없음] 현재 100% SGOV 파킹 대기 중")
+        print(" [보유 포지션 없음] 현재 100% SGOV 파킹 대기 중 (섹터 점유: 0)")
 
-    # 3) 워치리스트 돌파 신호 및 Top 3 주도주 교체(Swap) 스캔
-    print("-" * 88)
-    print(" [워치리스트 돌파 신호 및 Top 3 주도주 교체(Swap) 스캔]")
+    # 3) 워치리스트 돌파 신호 및 동일 섹터 2슬롯 상한 / Top 3 교체(Swap) 스캔
+    print("-" * 96)
+    print(" [워치리스트 돌파 신호 · 섹터 2슬롯 한도 · Top 3 주도주 교체(Swap) 스캔]")
     breakout_signals = []
     for item in watchlist:
         t = item["ticker"]
@@ -154,28 +188,43 @@ def run_daily_audit():
         vol_last = float(df["Volume"].iloc[-1])
         vol20 = float(df["Volume"].rolling(20).mean().iloc[-1])
         rvol = vol_last / vol20 if vol20 > 0 else 0.0
+        sec_name = item.get("sector") or sector_map.get(t, "Unknown")
 
         is_breakout = (h_px > piv_px) and (c_px >= piv_px) and (c_px <= piv_px * 1.05) and (rvol >= RVOL_REQ)
         if is_breakout:
-            breakout_signals.append((item["rank"], t, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False)))
+            breakout_signals.append((item["rank"], t, sec_name, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False)))
 
     if not is_bull:
         print("  * 시장 BEAR 상태: 신규 매수 및 교체 전면 중단")
     elif not breakout_signals:
         print("  * 금일 50일 피벗 + RVOL >= 1.20x 충족 신규 돌파 종목 없음")
     else:
-        for rank, t, c_px, piv_px, rvol, is_top3 in breakout_signals:
-            action = "신규 매수 가능" if len(positions) < allowed_slots else "슬롯 만석 대기"
-            if len(positions) >= allowed_slots and allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
-                laggards_for_swap.sort()
-                lag_ret, lag_t, lag_days = laggards_for_swap[0]
-                action = f"★ SWAP 교체 발동! 정체종목 {lag_t}({lag_ret*100:+.1f}%, {lag_days}일) 매도 -> {t} 편입"
-            print(f"  * [#{rank:2d}] {t:5s} | 종가 ${c_px:7.2f} (피벗 ${piv_px:7.2f}) | RVOL {rvol:.2f}x -> {action}")
+        for rank, t, sec_name, c_px, piv_px, rvol, is_top3 in breakout_signals:
+            cur_sec_cnt = count_sector_slots(positions, sector_map, sec_name)
+            if len(positions) < allowed_slots:
+                if cur_sec_cnt >= MAX_SLOTS_PER_SECTOR:
+                    action = f"BLOCKED (동일 섹터 '{sec_name}' 이미 {cur_sec_cnt}/{MAX_SLOTS_PER_SECTOR}슬롯 점유)"
+                else:
+                    action = f"신규 매수 가능 (섹터 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}슬롯)"
+            else:
+                action = "슬롯 만석 대기"
+                if allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
+                    valid_swaps = [
+                        (lret, lt, ldays, lsec) for lret, lt, ldays, lsec in laggards_for_swap
+                        if count_sector_slots(positions, sector_map, sec_name, exclude_ticker=lt) < MAX_SLOTS_PER_SECTOR
+                    ]
+                    if valid_swaps:
+                        valid_swaps.sort()
+                        lag_ret, lag_t, lag_days, _ = valid_swaps[0]
+                        action = f"★ SWAP 교체 발동! 정체종목 {lag_t}({lag_ret*100:+.1f}%, {lag_days}일) 매도 -> {t}({sec_name}) 편입"
+                    else:
+                        action = f"SWAP 보류 (교체 후 '{sec_name}' 2슬롯 상한 초과)"
+            print(f"  * [#{rank:2d}] {t:5s} [{sec_name[:14]:14s}] | 종가 ${c_px:7.2f} (피벗 ${piv_px:7.2f}) | RVOL {rvol:.2f}x -> {action}")
 
     pos_state["bull_streak"] = bull_streak
     pos_state["positions"] = positions
     save_json(POSITIONS_FILE, pos_state)
-    print("=" * 88)
+    print("=" * 96)
 
 if __name__ == "__main__":
     run_daily_audit()

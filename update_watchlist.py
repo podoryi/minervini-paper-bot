@@ -12,17 +12,20 @@ MAX_EXT_FROM_150MA = 1.85   # Frontier v1 확정 상한 (+85% 이내)
 PIVOT_LOOKBACK = 50
 OUTPUT_FILE = "active_watchlist.json"
 
-def fetch_sp500_tickers():
+def fetch_sp500_tickers_and_sectors():
     url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     html = urllib.request.urlopen(req, timeout=15).read().decode("utf-8")
     tables = pd.read_html(io.StringIO(html))
-    tickers = tables[0]["Symbol"].astype(str).str.replace(".", "-", regex=False).str.strip().tolist()
-    return sorted(list(set(tickers)))
+    df = tables[0].copy()
+    df["Symbol"] = df["Symbol"].astype(str).str.replace(".", "-", regex=False).str.strip()
+    sector_map = dict(zip(df["Symbol"], df["GICS Sector"].astype(str).str.strip()))
+    tickers = sorted(list(set(df["Symbol"].tolist())))
+    return tickers, sector_map
 
 def build_weekly_watchlist():
-    tickers = fetch_sp500_tickers()
-    print(f"[Frontier v1 Watchlist] S&P 500 {len(tickers)}종목 데이터 스캔 중...")
+    tickers, sector_map = fetch_sp500_tickers_and_sectors()
+    print(f"[Frontier v1.1 Watchlist] S&P 500 {len(tickers)}종목 + GICS 섹터 데이터 스캔 중...")
     raw = yf.download(tickers, period="1y", auto_adjust=True, progress=False, group_by="ticker", threads=True)
 
     candidates = []
@@ -65,6 +68,7 @@ def build_weekly_watchlist():
         if trend_ok and vcp_ok and ext_ok:
             candidates.append({
                 "ticker": t,
+                "sector": sector_map.get(t, "Unknown"),
                 "rs_score": round(rs_score * 100, 2),
                 "close": round(close_last, 2),
                 "pivot_50d": round(pivot_50, 2),
@@ -81,12 +85,13 @@ def build_weekly_watchlist():
         item["is_top3_swap_eligible"] = (idx <= 3)
 
     payload = {
-        "strategy": "WEINSTEIN_W_FRONTIER_V1",
+        "strategy": "WEINSTEIN_W_FRONTIER_V1_1",
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "params": {
             "max_ext_150ma": MAX_EXT_FROM_150MA,
             "vcp_max": VCP_CONTRACTION_MAX,
-            "top_n": TOP_N_WATCHLIST
+            "top_n": TOP_N_WATCHLIST,
+            "max_slots_per_sector": 2
         },
         "watchlist": top20
     }
@@ -94,7 +99,7 @@ def build_weekly_watchlist():
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
 
-    print(f"[완료] {OUTPUT_FILE} 갱신 완료 (총 {len(top20)}종목 / Top 3: {[x['ticker'] for x in top20[:3]]})")
+    print(f"[완료] {OUTPUT_FILE} 갱신 완료 (총 {len(top20)}종목 / Top 3: {[(x['ticker'], x['sector']) for x in top20[:3]]})")
 
 if __name__ == "__main__":
     build_weekly_watchlist()
