@@ -1,9 +1,11 @@
 {
-  "strategy": "WEINSTEIN_W_FRONTIER_V1_1",
-  "updated_at": "2026-12-16 17:02:35",
+  "strategy": "WEINSTEIN_W_FRONTIER_V1_2",
+  "updated_at": "2026-12-16 17:25:42",
   "params": {
     "max_ext_150ma": 1.85,
     "vcp_max": 0.95,
+    "min_atr10_pct": 0.0085,
+    "min_range20_pct": 0.035,
     "top_n": 20,
     "max_slots_per_sector": 2
   },
@@ -16,22 +18,11 @@
       "pivot_50d": 280.8,
       "dist_to_pivot_pct": -19.1,
       "vcp_ratio": 0.777,
+      "atr10_pct": 6.47,
+      "range20_pct": 42.85,
       "ext_150ma_pct": 67.1,
       "vol20": 8817150,
       "rank": 1,
-      "is_top3_swap_eligible": true
-    },
-    {
-      "ticker": "PTC",
-      "sector": "Information Technology",
-      "rs_score": 57.21,
-      "close": 196.45,
-      "pivot_50d": 197.15,
-      "dist_to_pivot_pct": -0.36,
-      "vcp_ratio": 0.618,
-      "ext_150ma_pct": 26.5,
-      "vol20": 1447005,
-      "rank": 2,
       "is_top3_swap_eligible": true
     },
     {
@@ -42,9 +33,11 @@
       "pivot_50d": 1068.0,
       "dist_to_pivot_pct": -3.14,
       "vcp_ratio": 0.768,
+      "atr10_pct": 2.26,
+      "range20_pct": 16.55,
       "ext_150ma_pct": 33.6,
       "vol20": 856390,
-      "rank": 3,
+      "rank": 2,
       "is_top3_swap_eligible": true
     },
     {
@@ -55,10 +48,12 @@
       "pivot_50d": 391.37,
       "dist_to_pivot_pct": -6.13,
       "vcp_ratio": 0.78,
+      "atr10_pct": 2.61,
+      "range20_pct": 13.16,
       "ext_150ma_pct": 20.0,
       "vol20": 990415,
-      "rank": 4,
-      "is_top3_swap_eligible": false
+      "rank": 3,
+      "is_top3_swap_eligible": true
     },
     {
       "ticker": "AMGN",
@@ -68,9 +63,11 @@
       "pivot_50d": 488.53,
       "dist_to_pivot_pct": -2.8,
       "vcp_ratio": 0.832,
+      "atr10_pct": 2.0,
+      "range20_pct": 12.89,
       "ext_150ma_pct": 18.5,
       "vol20": 2716190,
-      "rank": 5,
+      "rank": 4,
       "is_top3_swap_eligible": false
     },
     {
@@ -81,9 +78,11 @@
       "pivot_50d": 734.13,
       "dist_to_pivot_pct": -5.67,
       "vcp_ratio": 0.702,
+      "atr10_pct": 1.92,
+      "range20_pct": 9.13,
       "ext_150ma_pct": 19.7,
       "vol20": 496705,
-      "rank": 6,
+      "rank": 5,
       "is_top3_swap_eligible": false
     },
     {
@@ -94,9 +93,11 @@
       "pivot_50d": 122.0,
       "dist_to_pivot_pct": -4.49,
       "vcp_ratio": 0.901,
+      "atr10_pct": 1.87,
+      "range20_pct": 6.15,
       "ext_150ma_pct": 18.6,
       "vol20": 2092560,
-      "rank": 7,
+      "rank": 6,
       "is_top3_swap_eligible": false
     },
     {
@@ -107,9 +108,11 @@
       "pivot_50d": 156.99,
       "dist_to_pivot_pct": -7.05,
       "vcp_ratio": 0.928,
+      "atr10_pct": 3.35,
+      "range20_pct": 16.28,
       "ext_150ma_pct": 17.8,
       "vol20": 2537765,
-      "rank": 8,
+      "rank": 7,
       "is_top3_swap_eligible": false
     },
     {
@@ -120,9 +123,11 @@
       "pivot_50d": 133.89,
       "dist_to_pivot_pct": -1.25,
       "vcp_ratio": 0.745,
+      "atr10_pct": 1.51,
+      "range20_pct": 15.29,
       "ext_150ma_pct": 23.3,
       "vol20": 13201055,
-      "rank": 9,
+      "rank": 8,
       "is_top3_swap_eligible": false
     },
     {
@@ -133,9 +138,11 @@
       "pivot_50d": 437.36,
       "dist_to_pivot_pct": -5.99,
       "vcp_ratio": 0.872,
+      "atr10_pct": 2.56,
+      "range20_pct": 9.67,
       "ext_150ma_pct": 19.2,
       "vol20": 581945,
-      "rank": 10,
+      "rank": 9,
       "is_top3_swap_eligible": false
     },
     {
@@ -146,9 +153,11 @@
       "pivot_50d": 388.81,
       "dist_to_pivot_pct": -3.47,
       "vcp_ratio": 0.814,
+      "atr10_pct": 1.83,
+      "range20_pct": 7.32,
       "ext_150ma_pct": 20.0,
       "vol20": 664510,
-      "rank": 11,
+      "rank": 10,
       "is_top3_swap_eligible": false
     },
     {
@@ -159,9 +168,11 @@
       "pivot_50d": 195.51,
       "dist_to_pivot_pct": -6.65,
       "vcp_ratio": 0.926,
+      "atr10_pct": 2.12,
+      "range20_pct": 7.43,
       "ext_150ma_pct": 16.5,
       "vol20": 818180,
-      "rank": 12,
+      "rank": 11,
       "is_top3_swap_eligible": false
     },
     {
@@ -172,9 +183,11 @@
       "pivot_50d": 115.67,
       "dist_to_pivot_pct": -3.88,
       "vcp_ratio": 0.839,
+      "atr10_pct": 2.4,
+      "range20_pct": 13.88,
       "ext_150ma_pct": 17.2,
       "vol20": 2168895,
-      "rank": 13,
+      "rank": 12,
       "is_top3_swap_eligible": false
     },
     {
@@ -185,9 +198,11 @@
       "pivot_50d": 1120.52,
       "dist_to_pivot_pct": -5.86,
       "vcp_ratio": 0.878,
+      "atr10_pct": 1.9,
+      "range20_pct": 7.34,
       "ext_150ma_pct": 18.0,
       "vol20": 706125,
-      "rank": 14,
+      "rank": 13,
       "is_top3_swap_eligible": false
     },
     {
@@ -198,9 +213,11 @@
       "pivot_50d": 325.25,
       "dist_to_pivot_pct": -5.18,
       "vcp_ratio": 0.866,
+      "atr10_pct": 1.68,
+      "range20_pct": 9.58,
       "ext_150ma_pct": 16.7,
       "vol20": 2158870,
-      "rank": 15,
+      "rank": 14,
       "is_top3_swap_eligible": false
     },
     {
@@ -211,9 +228,11 @@
       "pivot_50d": 108.94,
       "dist_to_pivot_pct": -3.16,
       "vcp_ratio": 0.8,
+      "atr10_pct": 2.07,
+      "range20_pct": 7.17,
       "ext_150ma_pct": 15.7,
       "vol20": 3819510,
-      "rank": 16,
+      "rank": 15,
       "is_top3_swap_eligible": false
     },
     {
@@ -224,9 +243,11 @@
       "pivot_50d": 682.16,
       "dist_to_pivot_pct": -3.74,
       "vcp_ratio": 0.78,
+      "atr10_pct": 1.48,
+      "range20_pct": 9.3,
       "ext_150ma_pct": 15.1,
       "vol20": 2822165,
-      "rank": 17,
+      "rank": 16,
       "is_top3_swap_eligible": false
     },
     {
@@ -237,9 +258,11 @@
       "pivot_50d": 441.49,
       "dist_to_pivot_pct": -2.9,
       "vcp_ratio": 0.798,
+      "atr10_pct": 1.51,
+      "range20_pct": 10.17,
       "ext_150ma_pct": 15.3,
       "vol20": 6592140,
-      "rank": 18,
+      "rank": 17,
       "is_top3_swap_eligible": false
     },
     {
@@ -250,9 +273,11 @@
       "pivot_50d": 219.9,
       "dist_to_pivot_pct": -5.38,
       "vcp_ratio": 0.946,
+      "atr10_pct": 1.97,
+      "range20_pct": 8.79,
       "ext_150ma_pct": 13.6,
       "vol20": 2310425,
-      "rank": 19,
+      "rank": 18,
       "is_top3_swap_eligible": false
     },
     {
@@ -263,8 +288,25 @@
       "pivot_50d": 1475.25,
       "dist_to_pivot_pct": -7.59,
       "vcp_ratio": 0.865,
+      "atr10_pct": 2.47,
+      "range20_pct": 9.97,
       "ext_150ma_pct": 12.6,
       "vol20": 3043560,
+      "rank": 19,
+      "is_top3_swap_eligible": false
+    },
+    {
+      "ticker": "STE",
+      "sector": "Health Care",
+      "rs_score": 19.73,
+      "close": 248.69,
+      "pivot_50d": 266.68,
+      "dist_to_pivot_pct": -6.74,
+      "vcp_ratio": 0.79,
+      "atr10_pct": 1.79,
+      "range20_pct": 7.41,
+      "ext_150ma_pct": 10.6,
+      "vol20": 721095,
       "rank": 20,
       "is_top3_swap_eligible": false
     }

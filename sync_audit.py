@@ -15,6 +15,8 @@ SUPER_TREND_TRIGGER = 0.30
 PROFIT_LOCK_1_TRIG = 0.50
 PROFIT_LOCK_1_FLOOR = 0.20
 RVOL_REQ = 1.20
+MIN_ATR10_PCT = 0.0085
+MIN_RANGE20_PCT = 0.035
 PILOT_PROFIT_UNLOCK = 0.03
 SWAP_MIN_HELD_DAYS = 10
 SWAP_MAX_GAIN_PCT = 0.03
@@ -93,7 +95,6 @@ def run_daily_audit():
         bull_streak = 0
         regime_str = "BEAR (SPY < 150MA -> SGOV 전액 파킹)"
 
-    # 1) 허용 슬롯 산출 (Frontier v1)
     if not is_bull:
         allowed_slots = 0
     elif is_strong_bull:
@@ -107,14 +108,13 @@ def run_daily_audit():
         allowed_slots = MAX_SLOTS if (len(positions) > 0 and has_pilot) else base_slots
 
     print("=" * 96)
-    print(f" [WEINSTEIN_W Frontier v1.1 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f" [WEINSTEIN_W Frontier v1.2 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 96)
     print(f" - 시장 레짐 : {regime_str}")
     print(f" - SPY 지표  : Close ${spy_close:,.2f} | 50MA ${spy_ma50:,.2f} | 150MA ${spy_ma150:,.2f}")
     print(f" - 허용 슬롯 : {len(positions)} / {allowed_slots} 슬롯 사용 중 (최대 {MAX_SLOTS}슬롯 · 동일 섹터 최대 {MAX_SLOTS_PER_SECTOR}슬롯)")
     print("-" * 96)
 
-    # 2) 보유 포지션 점검 (+30% 50MA 승격 & +50% +20% 수익잠금 반영)
     laggards_for_swap = []
 
     if positions:
@@ -173,9 +173,8 @@ def run_daily_audit():
     else:
         print(" [보유 포지션 없음] 현재 100% SGOV 파킹 대기 중 (섹터 점유: 0)")
 
-    # 3) 워치리스트 돌파 신호 및 동일 섹터 2슬롯 상한 / Top 3 교체(Swap) 스캔
     print("-" * 96)
-    print(" [워치리스트 돌파 신호 · 섹터 2슬롯 한도 · Top 3 주도주 교체(Swap) 스캔]")
+    print(" [워치리스트 돌파 신호 · M&A 데드존 검증 · 섹터 2슬롯 한도 · Top 3 교체 스캔]")
     breakout_signals = []
     for item in watchlist:
         t = item["ticker"]
@@ -184,22 +183,31 @@ def run_daily_audit():
         df = raw[t].dropna()
         c_px = float(df["Close"].iloc[-1])
         h_px = float(df["High"].iloc[-1])
+        l_px = float(df["Low"].iloc[-1])
         piv_px = float(df["High"].rolling(50).max().shift(1).iloc[-1])
         vol_last = float(df["Volume"].iloc[-1])
         vol20 = float(df["Volume"].rolling(20).mean().iloc[-1])
         rvol = vol_last / vol20 if vol20 > 0 else 0.0
+
+        daily_range = (df["High"] - df["Low"]) / df["Close"].replace(0, np.nan)
+        atr10_prev = float(daily_range.rolling(10).mean().shift(1).iloc[-1])
+        range20_prev = float((df["High"].rolling(20).max().shift(1).iloc[-1] / df["Low"].rolling(20).min().shift(1).iloc[-1]) - 1)
         sec_name = item.get("sector") or sector_map.get(t, "Unknown")
 
         is_breakout = (h_px > piv_px) and (c_px >= piv_px) and (c_px <= piv_px * 1.05) and (rvol >= RVOL_REQ)
         if is_breakout:
-            breakout_signals.append((item["rank"], t, sec_name, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False)))
+            is_deadzone = (atr10_prev < MIN_ATR10_PCT) or (range20_prev < MIN_RANGE20_PCT)
+            breakout_signals.append((item["rank"], t, sec_name, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False), is_deadzone))
 
     if not is_bull:
         print("  * 시장 BEAR 상태: 신규 매수 및 교체 전면 중단")
     elif not breakout_signals:
         print("  * 금일 50일 피벗 + RVOL >= 1.20x 충족 신규 돌파 종목 없음")
     else:
-        for rank, t, sec_name, c_px, piv_px, rvol, is_top3 in breakout_signals:
+        for rank, t, sec_name, c_px, piv_px, rvol, is_top3, is_deadzone in breakout_signals:
+            if is_deadzone:
+                print(f"  * [#{rank:2d}] {t:5s} [{sec_name[:14]:14s}] | 종가 ${c_px:7.2f} -> BLOCKED (M&A 초저변동성 데드존 의심)")
+                continue
             cur_sec_cnt = count_sector_slots(positions, sector_map, sec_name)
             if len(positions) < allowed_slots:
                 if cur_sec_cnt >= MAX_SLOTS_PER_SECTOR:
