@@ -1,0 +1,32 @@
+
+=== [V3.0 마켓 게이트 & Engine B(SPLG) 실시간 상태 점검] ===
+SPY: $697.43 | 5MA: $711.07 | 20MA: $722.45(↓-8.25) | 50MA: $747.47 | RSI(2): 7.95
+ -> Engine A (개별주 VCP 돌파): BLOCK_BEAR_20MA [지수약세차단:SPY20MA이탈-관망권장]
+ -> [Engine B 반등신호] SPY 20MA($722.45) 하회 + RSI(2)=7.95 (<10) 과매도! 장마감(05:50 KST) 기준 SPLG $81.77 (약 4주) 진입 검토 | 청산: SPY 5MA($711.07) 회복 / 손절 -2.5% / 최대 5일
+[지수필터] SPY $697.43 < 20MA $722.45 -> 약세 구간 경고 태그 활성화
+[V4.1-SEPA 레짐 판정] 하락·약세장 (SPY < 20MA -> 100% SGOV 방어)
+[V4.1-SEPA 익절 규칙] 손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 절반익절 | 8주룰(40일) | 클라이맥스 매도 | 20MA 트레일링
+[V4.1-SEPA 차등 감시] 전체 19종목 중 TIER_1($108.00) 6종목 + TIER_2($54.00) 1종목 감시 (NOISE/피인수 12종목 차단)
+   * [TIER_1 | $108.00] NAVN   | [TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)
+   * [TIER_1 | $108.00] TENB   | [TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)
+   * [TIER_1 | $108.00] RXO    | [TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)
+   * [TIER_1 | $108.00] PTC    | [TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)
+   * [TIER_1 | $108.00] AXGN   | [TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)
+   * [TIER_1 | $108.00] KNSA   | [TIER_1 96점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10)
+   * [TIER_2 | $ 54.00] FROG   | [TIER_2 58점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+31%(+10), 흑자전환(+10), PEAD갭(+10), RS96(+10), 고성장PEAD하한보장(TIER_2)
+[INIT] 감시 7종목 | 계좌자산: $1,352.28 (10%: $148.75) | 거래량기준: 150%
+
+=== 감시종목 7개 펀더멘털 & 촉매 카드 (계좌 $1,352.28 | 레짐 CAUTION | V5.3_G 슬롯 11%=$148.75 · TIER_1 +10%시 +$119.00 | 소수점 4자리) ===
+
+Traceback (most recent call last):
+  File "C:\Users\podor\minervini_bot\intraday_monitor.py", line 1351, in <module>
+    run_monitor(interval_sec=60)
+  File "C:\Users\podor\minervini_bot\intraday_monitor.py", line 1247, in run_monitor
+    _print_watchlist_cards(watchlist, equity, regime, alloc_pct)
+  File "C:\Users\podor\minervini_bot\intraday_monitor.py", line 1176, in _print_watchlist_cards
+    shares, invested, stop_px = calc_position_sizing(pivot, equity, raw_stop, item_pct)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\podor\minervini_bot\intraday_monitor.py", line 998, in calc_position_sizing
+    shares = _compute_routed_shares(broker, ticker, alloc, price, min_whole_fill_ratio=0.95)
+                                    ^^^^^^
+NameError: name 'broker' is not defined

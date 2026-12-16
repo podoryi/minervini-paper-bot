@@ -1,0 +1,38 @@
+====================================================================================
+ [Minervini V4.1-SEPA 일일 장 마감 & 누적 성과 리포트]  세션 기준일: 2026-12-02 (US)
+ 생성 시각: 2026-12-03 17:22:54 KST
+====================================================================================
+
+[1] 계좌 및 V4.1-SEPA 레짐별 슬롯 배분 현황 (paper_state.json)
+ - 현금(SGOV 대기): $1,201.37 (100.0%) | 평가투자금: $0.00 | 추정총액: $1,201.37
+ - V4.1-SEPA 레짐 : 하락·약세장 (SPY < 20MA -> 100% SGOV 방어) | 보유 종목 수: 0개
+ - 레짐 배정 슬롯  : 신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $108.00 / TIER_2 $54.00)
+ - SEPA 익절 규칙  : 초기손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 50%익절 | 8주룰(+15%/10일->40일) | 클라이맥스(+20%+) | 20MA트레일링
+
+[2] 미너비니 DNA 차등 촉매 감시 현황 (V4.1-SEPA TIER_1 + TIER_2)
+ - 감시 압축률: 전체 후보 17종목 -> TIER_1($108.00) 4종목 + TIER_2($54.00) 1종목 (NOISE·피인수 12종목 차단)
+   * [TIER_1 | $108.00] HAE   [피벗 $122.47 / 추격상한 $125.53 | RS 95.0] -> [85점 | FDA·의료기기승인돌파형[TGTX/DXCM형 90%]] Haemonetics Announces CE Mark Certification for the VASCADE MVP® XL Venous Vascular Closure System
+   * [TIER_1 | $108.00] KNSA  [피벗 $105.00 / 추격상한 $107.62 | RS 98.7] -> [96점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $108.00] SN    [피벗 $256.38 / 추격상한 $262.79 | RS 98.7] -> [100점 | 지수편입·패시브수급형[TSLA(2020)/PLTR형 100%]] SharkNinja (SN) Joins The S&P 500 As Fair Value Debate Heats Up
+   * [TIER_1 | $108.00] TGTX  [피벗 $70.56 / 추격상한 $72.32 | RS 97.9] -> [88점 | FDA·의료기기승인돌파형[TGTX/DXCM형 100%]] TG Therapeutics (TGTX) Following FDA Acceptance Of BRIUMVI Dosing Update Is Valuation Still Fair
+   * [TIER_2 | $ 54.00] GKOS  [피벗 $272.51] -> [63점 | -] Glaukos (GKOS) Stock Gets Fair Value Bump After Q3 Driven Analyst Target Increases
+
+[3] 당일 시황 게이트 및 포착·차단 신호 상세 요약 (2026-12-02)
+ - SPY 최종 지표: $739.02 | 5MA $731.20 | 20MA $735.72 (-2.56) | 50MA $755.25 | RSI(2) 91.83
+ - 마켓 게이트 판정: BLOCKED_BLOCK_FAKE_BOUNCE [가짜반등차단:50MA하회·20MA하락]
+ - Engine A (VCP 돌파): 총 9건 포착 -> 최종통과 0종목(0건) / 장초반15분유예 0종목(0건) / 필터차단 5종목(9건)
+ - [차단 사유별 상세 분해]
+   * 지수 약세 게이트 차단 (BLOCK_BEAR)        : 0건
+   * 추격 금지 차단 (+2.5% 상한 초과)          : 0건
+   * 거래량 미달 차단 (환산 RVOL < +40%)       : 0건
+   * 기타 필터 차단                           : 9건 (GKOS, HAE, KNSA, SN, TGTX)
+ - Engine B (SPYM/SPLG RSI<10 반등): 알림 0건 (대기)
+
+[4] 당일 매수·매도 체결 내역 (2026-12-02)
+ - [BUY]  SN 0.2998주 @ $247.88 ($74.32) | 사유: PIVOT_TRIAL_VCP_PIVOT
+ - [BUY]  CHYM 2.1231주 @ $35.01 ($74.32) | 사유: PIVOT_TRIAL_VCP_PIVOT
+
+[5] 누적 실전·모의투자 성과 & V4.1-SEPA 청산 사유별 통계
+ - 누적 매수: 2건 | 누적 청산(SELL): 0건 (첫 청산 완료 시 SEPA 청산 사유별 승률·손익 자동 산출)
+ - 대기 중인 SEPA 청산 분류: [2R익절(+11%)] · [8주룰(40일)] · [클라이맥스(급등/반전)] · [20MA이탈] · [본절잠금(+0.3%)] · [손절(-5.5%)]
+====================================================================================

@@ -1,0 +1,48 @@
+======================================================================================================
+ [Minervini V4.1-SEPA 촉매 등급별(TIER_1 / TIER_2 / NOISE차단) 사후 수익률 검증 리포트]
+ 생성 시각: 2026-12-02 23:44:48 KST | 표본 세션: 전체 누적
+ 레짐 기준: 하락·약세장 (신규매수 차단 100% SGOV | 가상슬롯 TIER_1 $108.00 / TIER_2 $54.00)
+======================================================================================================
+
+[1] V4.1-SEPA 촉매 등급별 핵심 성과 비교 요약 (신호 포착가 및 배정 슬롯 기준)
+ 구분 (배정슬롯)                  |   종목 |       당일등락 |      1D 평균 |      1D 승률 |     1D슬롯손익 |      5D 평균 |   -5.5%손절
+------------------------------------------------------------------------------------------------------
+ TIER_1 핵심촉매 ($108.00)     |   8건 |     -1.66% |     -1.81% |  1/4 (25%) |     $-7.82 |    대기(미도래) | 1/4 (25%)
+ TIER_2 보조촉매 ($54.00)      |   2건 |     -0.57% |     +0.08% | 1/1 (100%) |     $+0.04 |    대기(미도래) |  0/1 (0%)
+ NOISE·피인수 차단 ($0.00)     |  17건 |     -0.91% |     -0.87% | 5/17 (29%) |     (차단방어) |    대기(미도래) | 1/17 (6%)
+
+[2] 승인 촉매군 (TIER_1 $108.00 / TIER_2 $54.00) 종목별 상세 추적
+ 세션일        | 등급     | 티커     |     기준피벗 |     당일종가 |    당일등락 |    1D수익 |    5D수익 | 촉매 재료
+------------------------------------------------------------------------------------------------------
+ 2026-11-30 | TIER_1 | HAE    |  $123.13 |  $120.58 |  -2.07% |  -1.84% |    D+5전 | [85점 | FDA·의료기기승인돌파형[TGTX/DXCM형 90%]] Haemonetics Announces CE Mark Certification for the VASCADE MVP® XL Venous Vascular Closure System
+ 2026-11-30 | TIER_1 | KNSA   |  $103.65 |  $102.20 |  -1.40% |  -2.64% |    D+5전 | [96점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+ 2026-11-30 | TIER_1 | SN     |  $237.69 |  $235.70 |  -0.84% |  +1.15% |    D+5전 | [100점 | 지수편입·패시브수급형[TSLA(2020)/PLTR형 100%]] SharkNinja (SN) Joins The S&P 500 As Fair Value Debate Heats Up
+ 2026-11-30 | TIER_1 | TGTX   |   $71.24 |   $68.89 |  -3.30% |  -3.90% |    D+5전 | [88점 | FDA·의료기기승인돌파형[TGTX/DXCM형 100%]] TG Therapeutics (TGTX) Following FDA Acceptance Of BRIUMVI Dosing Update Is Valuation Still Fair
+ 2026-12-02 | TIER_1 | HAE    |  $123.13 |  $121.47 |  -1.34% |    D+1전 |    D+5전 | [85점 | FDA·의료기기승인돌파형[TGTX/DXCM형 90%]] Haemonetics Announces CE Mark Certification for the VASCADE MVP® XL Venous Vascular Closure System
+ 2026-12-02 | TIER_1 | KNSA   |  $103.65 |  $101.90 |  -1.69% |    D+1전 |    D+5전 | [96점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+ 2026-12-02 | TIER_1 | SN     |  $240.97 |  $243.87 |  +1.20% |    D+1전 |    D+5전 | [100점 | 지수편입·패시브수급형[TSLA(2020)/PLTR형 100%]] SharkNinja (SN) Joins The S&P 500 As Fair Value Debate Heats Up
+ 2026-12-02 | TIER_1 | TGTX   |   $71.24 |   $68.50 |  -3.85% |    D+1전 |    D+5전 | [88점 | FDA·의료기기승인돌파형[TGTX/DXCM형 100%]] TG Therapeutics (TGTX) Following FDA Acceptance Of BRIUMVI Dosing Update Is Valuation Still Fair
+ 2026-11-30 | TIER_2 | GKOS   |  $265.17 |  $262.21 |  -1.12% |  +0.08% |    D+5전 | [63점 | -] Glaukos (GKOS) Stock Gets Fair Value Bump After Q3 Driven Analyst Target Increases
+ 2026-12-02 | TIER_2 | GKOS   |  $270.60 |  $270.54 |  -0.02% |    D+1전 |    D+5전 | [63점 | -] Glaukos (GKOS) Stock Gets Fair Value Bump After Q3 Driven Analyst Target Increases
+
+[3] 차단된 NOISE · 피인수(M&A) 돌파군 종목별 상세 추적
+ 세션일        | 티커     |     기준피벗 |     당일종가 |    당일등락 |    1D수익 |    5D수익 | 차단 상태
+------------------------------------------------------------------------------------------------------
+ 2026-11-30 | A      |  $181.25 |  $181.25 |  +0.00% |  -0.79% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | CAKE   |  $112.88 |  $111.60 |  -1.13% |  -2.19% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | CBRL   |   $76.97 |   $75.73 |  -1.61% |  -0.35% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | CDNA   |   $78.43 |   $78.83 |  +0.51% |  +0.79% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | COLM   |   $81.60 |   $78.03 |  -4.38% |  -4.49% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | CRL    |  $345.79 |  $346.64 |  +0.25% |  -0.29% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | CROX   |  $163.54 |  $160.93 |  -1.60% |  -0.92% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | DHT    |   $22.16 |   $22.21 |  +0.23% |  +0.32% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | EXEL   |   $68.12 |   $67.38 |  -1.09% |  -1.01% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | HNGE   |  $111.41 |  $108.54 |  -2.58% |  -2.71% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | PAYC   |  $251.00 |  $239.51 |  -4.58% |  -5.41% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | RGA    |  $280.54 |  $275.79 |  -1.69% |  -2.70% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | ROIV   |   $43.28 |   $44.57 |  +2.98% |  +4.41% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | S      |   $25.89 |   $25.89 |  +0.00% |  +0.31% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | SWK    |  $111.86 |  $110.13 |  -1.55% |  -0.29% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | TENB   |   $47.43 |   $48.89 |  +3.08% |  +2.34% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+ 2026-11-30 | TREX   |   $54.87 |   $53.63 |  -2.26% |  -1.73% |    D+5전 | BLOCKED_BLOCK_BEAR_20MA
+======================================================================================================

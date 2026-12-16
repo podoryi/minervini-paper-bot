@@ -1,0 +1,215 @@
+{
+  "evaluated_kst": "2026-12-15 23:20:16",
+  "evaluated_utc": "2026-12-15T14:20:16.471002+00:00",
+  "scores": {
+    "NAVN": {
+      "ticker": "NAVN",
+      "tier": "TIER_1",
+      "score": 100.0,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)"
+    },
+    "TENB": {
+      "ticker": "TENB",
+      "tier": "TIER_1",
+      "score": 100.0,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)"
+    },
+    "RXO": {
+      "ticker": "RXO",
+      "tier": "TIER_1",
+      "score": 100.0,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)"
+    },
+    "PTC": {
+      "ticker": "PTC",
+      "tier": "TIER_1",
+      "score": 100.0,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)"
+    },
+    "AXGN": {
+      "ticker": "AXGN",
+      "tier": "TIER_1",
+      "score": 100.0,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 100점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10), 실적발표직후[D-89](+15)"
+    },
+    "KNSA": {
+      "ticker": "KNSA",
+      "tier": "TIER_1",
+      "score": 95.5,
+      "event_tag": "A-Tier(가이던스상향)",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 100,
+      "minervini_archetype": "가이던스상향·Code33형[CELH/ELF형 100%]",
+      "headline": "How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance",
+      "summary": "[TIER_1 96점] A-Tier(가이던스상향) · 기본가중(0.90x) | 미너비니DNA: 가이던스상향·Code33형[CELH/ELF형 100%] | 매출+58%(+10), 이익+144%(+10), PEAD갭(+10), RS99(+10)"
+    },
+    "FROG": {
+      "ticker": "FROG",
+      "tier": "TIER_2",
+      "score": 58.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "JFrog's 2027 Outlook: Strong Enterprise Adoption Signals a Widening Moat",
+      "summary": "[TIER_2 58점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+31%(+10), 흑자전환(+10), PEAD갭(+10), RS96(+10), 고성장PEAD하한보장(TIER_2)"
+    },
+    "CROX": {
+      "ticker": "CROX",
+      "tier": "NOISE",
+      "score": 39.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Crocs' Sandals Grow Double Digits: How Big Is the Opportunity?",
+      "summary": "[NOISE 39점] 일반공시/뉴스 · 기본가중(0.90x) | 이익+67%(+10), PEAD갭(+10), RS95(+10)"
+    },
+    "HAE": {
+      "ticker": "HAE",
+      "tier": "NOISE",
+      "score": 19.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Haemonetics Gains 50.8% Year to Date: What's Driving the Rally?",
+      "summary": "[NOISE 19점] 일반공시/뉴스 · 기본가중(0.90x) | PEAD갭(+10)"
+    },
+    "REGN": {
+      "ticker": "REGN",
+      "tier": "NOISE",
+      "score": 29.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Sector Update: Healthcare Stocks Gain Late Afternoon",
+      "summary": "[NOISE 29점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+36%(+10), PEAD갭(+10)"
+    },
+    "TBBB": {
+      "ticker": "TBBB",
+      "tier": "NOISE",
+      "score": 0.0,
+      "event_tag": "SEO_NOISE",
+      "fresh_tag": "SEO노이즈제외",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "BBB Foods (TBBB) Adds 603 Stores In Mexico, Is It Still 22% Below Fair Value?",
+      "summary": "[NOISE 0점] SEO_NOISE · SEO노이즈제외 | 추정치상향(+15), 매출+40%(+10), PEAD갭(+10), RS97(+10), 실적발표직후[D-89](+15)"
+    },
+    "TGTX": {
+      "ticker": "TGTX",
+      "tier": "NOISE",
+      "score": 44.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "TG Therapeutics Shares Rise on 61% Sales Jump, $1 Billion Revenue Guidance",
+      "summary": "[NOISE 44점] 일반공시/뉴스 · 기본가중(0.90x) | 추정치상향(+15), 매출+61%(+10), RS97(+10)"
+    },
+    "CBRL": {
+      "ticker": "CBRL",
+      "tier": "NOISE",
+      "score": 44.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "3 Consumer-Centric Stocks to Consider After Earnings: CBRL, FIVE, TCOM",
+      "summary": "[NOISE 44점] 일반공시/뉴스 · 기본가중(0.90x) | 흑자전환(+10), RS99(+10), 실적발표직후[D-81](+15)"
+    },
+    "HNGE": {
+      "ticker": "HNGE",
+      "tier": "NOISE",
+      "score": 39.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Hinge Health CEO Daniel Perez at HLTH USA Expanding into Migraine + GI Care",
+      "summary": "[NOISE 39점] 일반공시/뉴스 · 기본가중(0.90x) | 매출+52%(+10), 흑자전환(+10), RS98(+10)"
+    },
+    "AVPT": {
+      "ticker": "AVPT",
+      "tier": "NOISE",
+      "score": 19.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Is AvePoint, Inc. (NASDAQ:AVPT) an Emerging AI Infrastructure Play Under $25?",
+      "summary": "[NOISE 19점] 일반공시/뉴스 · 기본가중(0.90x) | RS95(+10)"
+    },
+    "APLE": {
+      "ticker": "APLE",
+      "tier": "NOISE",
+      "score": 9.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Is Apple Hospitality REIT (APLE) Fully Valued Following Strong Results And Higher Guidance?",
+      "summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
+    },
+    "RVTY": {
+      "ticker": "RVTY",
+      "tier": "NOISE",
+      "score": 9.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Is Revvity (RVTY) Fully Priced After Its Margin Outlook Lift?",
+      "summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
+    },
+    "PCTY": {
+      "ticker": "PCTY",
+      "tier": "NOISE",
+      "score": 9.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "PCTY Q3 CY2026 deep dive: AI-driven product launches fuel revenue and outlook boost",
+      "summary": "[NOISE 9점] 일반공시/뉴스 · 기본가중(0.90x) | 펀더멘털보너스없음"
+    },
+    "DHT": {
+      "ticker": "DHT",
+      "tier": "NOISE",
+      "score": 19.0,
+      "event_tag": "일반공시/뉴스",
+      "fresh_tag": "기본가중(0.90x)",
+      "minervini_sim_pct": 0,
+      "minervini_archetype": "-",
+      "headline": "Steering Profits: How Supertankers Capitalize on Global Friction",
+      "summary": "[NOISE 19점] 일반공시/뉴스 · 기본가중(0.90x) | RS96(+10)"
+    }
+  }
+}

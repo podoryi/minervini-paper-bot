@@ -1,0 +1,41 @@
+====================================================================================
+ [Minervini V4.1-SEPA 일일 장 마감 & 누적 성과 리포트]  세션 기준일: 2026-12-14 (US)
+ 생성 시각: 2026-12-14 23:20:37 KST
+====================================================================================
+
+[1] 계좌 및 V4.1-SEPA 레짐별 슬롯 배분 현황 (paper_state.json)
+ - 현금(SGOV 대기): $1,054.15 (78.0%) | 평가투자금: $298.13 (매입 $295.85, +2.27$ / +0.77%) | 추정총액: $1,352.28
+ - V4.1-SEPA 레짐 : 하락·약세장 (SPY < 20MA -> 100% SGOV 방어) | 보유 종목 수: 3개
+ - 레짐 배정 슬롯  : 신규 매수 0건 전면 차단 (대기 기준 슬롯: TIER_1 $148.50 / TIER_2 $148.50)
+ - SEPA 익절 규칙  : 초기손절 -5.5% | 1R(+5.5%) 본절잠금(+0.3%) | 2R(+11.0%) 50%익절 | 8주룰(+15%/10일->40일) | 클라이맥스(+20%+) | 20MA트레일링
+   * SN: 0.2998주 @ 평단 $247.88 | 현재손절 $234.25 | 1R본절기준 $261.52 | 2R익절가 $275.15 | 8주룰기준 $285.06
+   * CHYM: 2.1231주 @ 평단 $35.01 | 현재손절 $33.08 | 1R본절기준 $36.93 | 2R익절가 $38.86 | 8주룰기준 $40.26
+   * GMAB: 2.4357주 @ 평단 $60.44 | 현재손절 $57.12 | 1R본절기준 $63.77 | 2R익절가 $67.09 | 8주룰기준 $69.51
+
+[2] 미너비니 DNA 차등 촉매 감시 현황 (V4.1-SEPA TIER_1 + TIER_2)
+ - 감시 압축률: 전체 후보 19종목 -> TIER_1($148.50) 6종목 + TIER_2($148.50) 1종목 (NOISE·피인수 12종목 차단)
+   * [TIER_1 | $148.50] AXGN  [피벗 $64.49 / 추격상한 $66.10 | RS 99.0] -> [100점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $148.50] KNSA  [피벗 $111.38 / 추격상한 $114.16 | RS 99.2] -> [96점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $148.50] NAVN  [피벗 $34.93 / 추격상한 $35.80 | RS 99.0] -> [100점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $148.50] PTC   [피벗 $197.15 / 추격상한 $202.08 | RS 99.0] -> [100점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $148.50] RXO   [피벗 $29.84 / 추격상한 $30.59 | RS 99.0] -> [100점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_1 | $148.50] TENB  [피벗 $58.43 / 추격상한 $59.89 | RS 99.0] -> [100점 | 가이던스상향·Code33형[CELH/ELF형 100%]] How Investors Are Reacting To Kiniksa Pharmaceuticals International (KNSA) Raised Revenue Guidance
+   * [TIER_2 | $148.50] FROG  [피벗 $122.67] -> [58점 | -] JFrog's 2027 Outlook: Strong Enterprise Adoption Signals a Widening Moat
+
+[3] 당일 시황 게이트 및 포착·차단 신호 상세 요약 (2026-12-14)
+ - SPY 최종 지표: $705.29 | 5MA $715.81 | 20MA $725.29 (-6.67) | 50MA $748.92 | RSI(2) 17.04
+ - 마켓 게이트 판정: BLOCK_BEAR_20MA [지수약세차단:SPY20MA이탈-관망권장]
+ - Engine A (VCP 돌파): 총 0건 포착 -> 최종통과 0종목(0건) / 장초반15분유예 0종목(0건) / 필터차단 0종목(0건)
+ - [차단 사유별 상세 분해]
+   * 지수 약세 게이트 차단 (BLOCK_BEAR)        : 0건
+   * 추격 금지 차단 (+2.5% 상한 초과)          : 0건
+   * 거래량 미달 차단 (환산 RVOL < +40%)       : 0건
+ - Engine B (SPYM/SPLG RSI<10 반등): 알림 0건 (대기)
+
+[4] 당일 매수·매도 체결 내역 (2026-12-14)
+ - 당일 체결 기록 없음 (관망 또는 기존 포지션 유지)
+
+[5] 누적 실전·모의투자 성과 & V4.1-SEPA 청산 사유별 통계
+ - 누적 매수: 4건 | 누적 청산(SELL): 0건 (첫 청산 완료 시 SEPA 청산 사유별 승률·손익 자동 산출)
+ - 대기 중인 SEPA 청산 분류: [2R익절(+11%)] · [8주룰(40일)] · [클라이맥스(급등/반전)] · [20MA이탈] · [본절잠금(+0.3%)] · [손절(-5.5%)]
+====================================================================================

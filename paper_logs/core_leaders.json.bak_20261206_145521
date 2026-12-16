@@ -1,0 +1,117 @@
+{
+  "updated_at": "20261206_144237",
+  "leaders": [
+    {
+      "ticker": "ZS",
+      "name": "Zscaler, Inc.",
+      "sector": "Cybersecurity",
+      "pivot_price": 309.58,
+      "suggested_stop": 291.01,
+      "rs_score": 95,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        8.5,
+        4.2,
+        2.0
+      ],
+      "tier": "TIER_1",
+      "catalyst": "제로트러스트 보안 주도주 (3M +74.9%, 일거래대금 )"
+    },
+    {
+      "ticker": "NTSK",
+      "name": "Netskope, Inc.",
+      "sector": "Cybersecurity",
+      "pivot_price": 37.25,
+      "suggested_stop": 35.02,
+      "rs_score": 95,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        8.5,
+        4.2,
+        2.0
+      ],
+      "tier": "TIER_1",
+      "catalyst": "SASE·클라우드 보안 신흥 대장주 (3M +164.8%, 52주고가 -2.1%)"
+    },
+    {
+      "ticker": "NET",
+      "name": "Cloudflare Inc.",
+      "sector": "Cybersecurity",
+      "pivot_price": 389.0,
+      "suggested_stop": 365.66,
+      "rs_score": 96,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        8.2,
+        4.1,
+        1.8
+      ],
+      "tier": "TIER_1",
+      "catalyst": "AI 에이전트·제로트러스트 네트워크 보안 수주 급증 및 52주 신고가 돌파 임박"
+    },
+    {
+      "ticker": "PANW",
+      "name": "Palo Alto Networks",
+      "sector": "Cybersecurity",
+      "pivot_price": 474.29,
+      "suggested_stop": 445.83,
+      "rs_score": 95,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        7.5,
+        3.8,
+        1.6
+      ],
+      "tier": "TIER_1",
+      "catalyst": "플랫폼화(Platformization) ARR 가속 및 52주 신고가(-1.6%) 직전 수축"
+    },
+    {
+      "ticker": "CRWD",
+      "name": "CrowdStrike Holdings",
+      "sector": "Cybersecurity",
+      "pivot_price": 278.37,
+      "suggested_stop": 261.67,
+      "rs_score": 94,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        9.4,
+        4.9,
+        2.3
+      ],
+      "tier": "TIER_1",
+      "catalyst": "차세대 SIEM·클라우드 보안 확장 및 Stage 2 정배열 추세 지속"
+    },
+    {
+      "ticker": "RBRK",
+      "name": "Rubrik Inc.",
+      "sector": "Cybersecurity",
+      "pivot_price": 120.48,
+      "suggested_stop": 113.25,
+      "rs_score": 96,
+      "pattern_type": "CORE_LEADER_PIN_VCP",
+      "contractions": [
+        11.0,
+        5.4,
+        2.6
+      ],
+      "tier": "TIER_1",
+      "catalyst": "AI 데이터 보안·사이버 복원력 가이던스 상향 및 피벗 상단 안착"
+    },
+    {
+      "ticker": "PLTR",
+      "name": "Palantir Technologies",
+      "sector": "AI / Defense Defense-Tech",
+      "pivot_price": 184.88,
+      "suggested_stop": 173.79,
+      "rs_score": 95,
+      "pattern_type": "CORE_LEADER_PIN_50MA_RECLAIM",
+      "contractions": [
+        14.2,
+        6.8,
+        3.4
+      ],
+      "tier": "TIER_1",
+      "catalyst": "AIP 상업·국방 수주 모멘텀 ($184.88 돌파 시 50MA $181.70 동시 탈환)"
+    }
+  ]
+}
