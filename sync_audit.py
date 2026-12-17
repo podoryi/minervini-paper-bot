@@ -1,3 +1,4 @@
+import sys
 import io
 import json
 import os
@@ -272,7 +273,17 @@ def run_daily_audit():
                 else:
                     denom = max(2 - len(positions), allowed_slots - len(positions))
                     alloc_pct = 100.0 / denom
-                    action = f"\uc2e0\uaddc \ub9e4\uc218 \uac00\ub2a5 (\uc139\ud130 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}\uc2ac\ub86f \u00b7 v1.3 \uad8c\uc7a5\ube44\uc911: \uac00\uc6a9\ud604\uae08 {alloc_pct:.1f}%)"
+                    cash_avail = float(sys.argv[1]) if len(sys.argv) > 1 else 1350.0
+                    bud = cash_avail / denom
+                    px = float(locals().get('close_px', locals().get('c', locals().get('cur_px', 0.0))) or 0.0)
+                    if px > 0:
+                        whole_sh = int(bud // px)
+                        frac_sh = bud / px
+                        rem_sh = max(0.0, frac_sh - whole_sh)
+                        qty_str = f" | ${bud:,.0f} -> \uc628\uc8fc {whole_sh}\uc8fc + \uc18c\uc218\uc810 {rem_sh:.4f}\uc8fc (\ucd1d {frac_sh:.4f}\uc8fc)"
+                    else:
+                        qty_str = f" | \uad8c\uc7a5\uae08\uc561 ${bud:,.0f}"
+                    action = f"\uc2e0\uaddc \ub9e4\uc218 \uac00\ub2a5 (\uc139\ud130 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}\uc2ac\ub86f \u00b7 v1.3 \uad8c\uc7a5: \uac00\uc6a9\ud604\uae08 {alloc_pct:.1f}%{qty_str})"
             else:
                 action = "슬롯 만석 대기"
                 if allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
