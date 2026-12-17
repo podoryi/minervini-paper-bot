@@ -26,6 +26,23 @@ WATCHLIST_FILE = "active_watchlist.json"
 POSITIONS_FILE = "positions_state.json"
 IPO_WATCHLIST_FILE = "ipo_watchlist.json"
 
+
+def _check_sma_4_6_10(df):
+    """WEINSTEIN_W Frontier v1.4: Close > SMA4 > SMA6 > SMA10 ??? ??"""
+    try:
+        if df is None or len(df) < 10:
+            return False, 0.0, 0.0, 0.0
+        cl = df["Close"].dropna()
+        if len(cl) < 10:
+            return False, 0.0, 0.0, 0.0
+        c_val = float(cl.iloc[-1])
+        s4 = float(cl.rolling(4).mean().iloc[-1])
+        s6 = float(cl.rolling(6).mean().iloc[-1])
+        s10 = float(cl.rolling(10).mean().iloc[-1])
+        return (c_val > s4 > s6 > s10), s4, s6, s10
+    except Exception:
+        return False, 0.0, 0.0, 0.0
+
 def load_json(path, default):
     if not os.path.exists(path):
         return default
@@ -167,7 +184,7 @@ def run_daily_audit():
         allowed_slots = MAX_SLOTS if (len(positions) > 0 and has_pilot) else base_slots
 
     print("=" * 96)
-    print(f" [WEINSTEIN_W Frontier v1.3 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f" [WEINSTEIN_W Frontier v1.4 일일 감사] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 96)
     print(f" - 시장 레짐 : {regime_str}")
     print(f" - SPY 지표  : Close ${spy_close:,.2f} | 50MA ${spy_ma50:,.2f} | 150MA ${spy_ma150:,.2f}")
@@ -283,7 +300,7 @@ def run_daily_audit():
                         qty_str = f" | ${bud:,.0f} -> \uc628\uc8fc {whole_sh}\uc8fc + \uc18c\uc218\uc810 {rem_sh:.4f}\uc8fc (\ucd1d {frac_sh:.4f}\uc8fc)"
                     else:
                         qty_str = f" | \uad8c\uc7a5\uae08\uc561 ${bud:,.0f}"
-                    action = f"\uc2e0\uaddc \ub9e4\uc218 \uac00\ub2a5 (\uc139\ud130 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}\uc2ac\ub86f \u00b7 v1.3 \uad8c\uc7a5: \uac00\uc6a9\ud604\uae08 {alloc_pct:.1f}%{qty_str})"
+                    action = f"\uc2e0\uaddc \ub9e4\uc218 \uac00\ub2a5 (\uc139\ud130 {cur_sec_cnt+1}/{MAX_SLOTS_PER_SECTOR}\uc2ac\ub86f \u00b7 v1.4 \uad8c\uc7a5(SMA4>6>10): \uac00\uc6a9\ud604\uae08 {alloc_pct:.1f}%{qty_str})"
             else:
                 action = "슬롯 만석 대기"
                 if allowed_slots == MAX_SLOTS and is_top3 and laggards_for_swap:
