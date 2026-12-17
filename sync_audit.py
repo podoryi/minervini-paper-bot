@@ -269,7 +269,8 @@ def run_daily_audit():
         range20_prev = float((df["High"].rolling(20).max().shift(1).iloc[-1] / df["Low"].rolling(20).min().shift(1).iloc[-1]) - 1)
         sec_name = item.get("sector") or sector_map.get(t, "Unknown")
 
-        is_breakout = (h_px > piv_px) and (c_px >= piv_px) and (c_px <= piv_px * 1.05) and (rvol >= RVOL_REQ)
+        sma_ok, sma4, sma6, sma10 = _check_sma_4_6_10(df)
+        is_breakout = (h_px > piv_px) and (c_px >= piv_px) and (c_px <= piv_px * 1.05) and (rvol >= RVOL_REQ) and sma_ok
         if is_breakout:
             is_deadzone = (atr10_prev < MIN_ATR10_PCT) or (range20_prev < MIN_RANGE20_PCT)
             breakout_signals.append((item["rank"], t, sec_name, c_px, piv_px, rvol, item.get("is_top3_swap_eligible", False), is_deadzone))
@@ -277,7 +278,7 @@ def run_daily_audit():
     if not is_bull:
         print("  * 시장 BEAR 상태: 신규 매수 및 교체 전면 중단")
     elif not breakout_signals:
-        print("  * 금일 50일 피벗 + RVOL >= 1.20x 충족 신규 돌파 종목 없음")
+        print("  * 금일 50일 피벗 + RVOL >= 1.20x + SMA4>6>10 충족 신규 돌파 종목 없음")
     else:
         for rank, t, sec_name, c_px, piv_px, rvol, is_top3, is_deadzone in breakout_signals:
             if is_deadzone:
