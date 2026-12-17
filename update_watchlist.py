@@ -27,7 +27,7 @@ def fetch_sp500_tickers_and_sectors():
 
 def build_weekly_watchlist():
     tickers, sector_map = fetch_sp500_tickers_and_sectors()
-    print(f"[Frontier v1.2 Watchlist] S&P 500 {len(tickers)}종목 + GICS 섹터 + M&A 데드존 필터 스캔 중...")
+    print(f"[Frontier v1.4 Watchlist] S&P 500 {len(tickers)}종목 + GICS 섹터 + M&A 데드존 필터 스캔 중...")
     raw = yf.download(tickers, period="1y", auto_adjust=True, progress=False, group_by="ticker", threads=True)
 
     candidates = []
